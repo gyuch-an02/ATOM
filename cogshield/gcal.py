@@ -5,9 +5,10 @@ import os
 from math import ceil, floor
 from pathlib import Path
 
-from engine import sample
+from cogshield import ROOT
+from cogshield.engine import sample
 
-PRIVATE = Path(__file__).resolve().parent / "private"
+PRIVATE = ROOT / "private"
 KST = timezone(timedelta(hours=9))
 
 

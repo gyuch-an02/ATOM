@@ -5,8 +5,8 @@ import hashlib
 import json
 import os
 import tempfile
-import onboard
-from engine import clock
+from cogshield import onboard
+from cogshield.engine import clock
 
 INDEX_HEADER = """# CogShield Self-Wiki (L1 Index)
 Read /wiki/profile.md for explicit preferences and personal notes, /wiki/tasks.md for real task titles and deadlines,
@@ -274,7 +274,7 @@ def consolidate(folder, state, day, deep=False):
     if set(learned)!=old or (new_peak,new_window)!=(old_peak,old_window) or new_react!=old_react or new_cal!=old_cal:
         state.pop("reflection",None)
         if deep and (learned or new_peak is not None):
-            from natural import distill
+            from cogshield.natural import distill
             try:
                 state["reflection"]=distill(lines)
             except Exception as exc:

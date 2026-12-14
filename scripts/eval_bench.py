@@ -1,16 +1,15 @@
 """Quantitative hackathon benchmark: Intervention Precision/Recall, Baseline comparison, and Personalization A/B Matrix."""
 import json
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import care
-import engine
-import gcal
-import onboard
-import personal
-import wiki
-import workflow
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from cogshield import care, engine, gcal, onboard, personal, wiki, workflow
 
 
 def run_intervention_suite():
@@ -364,8 +363,8 @@ def main():
     personalization = run_personalization_matrix()
     ablation = run_ablation_study()
     report = {"interventions": interventions, "personalization_ab": personalization, "ablation": ablation}
-    Path("examples").mkdir(exist_ok=True)
-    Path("examples/eval_report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+    (ROOT / "examples").mkdir(exist_ok=True)
+    (ROOT / "examples/eval_report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
 
     cs = interventions["cogshield"]
     nb = interventions["naive_baseline"]

@@ -2,11 +2,9 @@
 import getpass
 import json
 import os
-import care
-import onboard
-import personal
+from cogshield import ROOT, care, onboard, personal
 from datetime import datetime
-from engine import clock, conflicts, sample
+from cogshield.engine import clock, conflicts, sample
 import time
 from pathlib import Path
 
@@ -20,8 +18,8 @@ def card(text, key=None, actions=()):
              "text":{"type":"plain_text","text":label}} for a,label in actions]})
     return {"text":text, "blocks":blocks}
 
-from workflow import act, database
-from gcal import calendar_plan, KST, PRIVATE
+from cogshield.workflow import act, database
+from cogshield.gcal import calendar_plan, KST, PRIVATE
 
 def reply_for(user, r, deep):
     if not r["notify"]:
@@ -189,7 +187,7 @@ def handle(db,env):
         except FileNotFoundError:
             linked=False
         if natural and linked:
-            from natural import interpret
+            from cogshield.natural import interpret
             if len(raw)>600:
                 return dict(channel=user,**card("600자 이내로 한 가지 요청을 적어 주세요."))
             try:
@@ -295,7 +293,7 @@ def main():
     app = credential("SLACK_APP_TOKEN","xapp")
     pool=ThreadPoolExecutor(max_workers=1)
     def dispatch(env):
-        db=database(Path(__file__).with_name("session.sqlite3"))
+        db=database(ROOT/"session.sqlite3")
         try:
             reply=scheduled(db) if env is None else handle(db,env)
             if reply:
@@ -321,7 +319,7 @@ def main():
         try:
             while True:
                 tick=int(time.time()//300)
-                if "--deep" in sys.argv and tick!=last_tick and Path("socket.ready").exists():
+                if "--deep" in sys.argv and tick!=last_tick and (ROOT/"socket.ready").exists():
                     last_tick=tick
                     pool.submit(dispatch,None)
                 try:
@@ -337,7 +335,7 @@ def main():
                 if env["type"]=="hello":
                     if env["connection_info"]["app_id"]!=APP:
                         raise RuntimeError("Wrong app")
-                    Path(__file__).with_name("socket.ready").write_text(str(os.getpid()))
+                    (ROOT/"socket.ready").write_text(str(os.getpid()))
                     print("Connected to CogShield. Try /cogshield plan")
                     continue
                 if env["type"]=="disconnect":
@@ -347,7 +345,7 @@ def main():
                 sock.send(json.dumps({"envelope_id":env["envelope_id"]}))
                 pool.submit(dispatch,env)
         finally:
-            Path(__file__).with_name("socket.ready").unlink(missing_ok=True)
+            (ROOT/"socket.ready").unlink(missing_ok=True)
             sock.close()
         time.sleep(2)
 

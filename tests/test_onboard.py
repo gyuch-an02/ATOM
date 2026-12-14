@@ -6,15 +6,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-import engine
-import gcal
-import natural
-import onboard
-import personal
-import reasoning
-import transport
-import wiki
-import workflow
+from cogshield import engine, gcal, natural, onboard, personal, reasoning, transport, wiki, workflow
 
 
 class OnboardingAndAdaptivePersona(unittest.TestCase):
@@ -24,9 +16,9 @@ class OnboardingAndAdaptivePersona(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.folder = wiki.root(self.db, "U1")
         self.now = datetime(2026, 12, 15, 14, 10, tzinfo=gcal.KST)
-        self.enterContext(patch("workflow.time.time", side_effect=lambda: self.now.timestamp()))
-        self.enterContext(patch("transport.datetime")).now.side_effect = lambda tz: self.now
-        private = self.enterContext(patch("transport.PRIVATE"))
+        self.enterContext(patch("cogshield.workflow.time.time", side_effect=lambda: self.now.timestamp()))
+        self.enterContext(patch("cogshield.transport.datetime")).now.side_effect = lambda tz: self.now
+        private = self.enterContext(patch("cogshield.transport.PRIVATE"))
         (private / "calendar.json").read_text.return_value = json.dumps({"slack_user_id": "U1"})
 
     def test_modal_uses_response_appropriate_controls(self):
@@ -192,7 +184,7 @@ class OnboardingAndAdaptivePersona(unittest.TestCase):
         self.assertTrue(cmd.startswith("onboard_data "))
         payload = dict(api_app_id=transport.APP, team_id=transport.TEAM, event_id="nat-1",
                        event=dict(type="message", channel_type="im", user="U1", text="나 오전 10시에 제일 잘 집중돼"))
-        with patch.dict(os.environ, COG_MODE="deep"), patch("natural.interpret", return_value=(cmd, None)):
+        with patch.dict(os.environ, COG_MODE="deep"), patch("cogshield.natural.interpret", return_value=(cmd, None)):
             res = transport.handle(self.db, dict(type="events_api", payload=payload))
         self.assertIn("성향 온보딩을 저장했습니다", res["text"])
         self.assertEqual(personal.load(self.db, "U1")["preferred"], 600)

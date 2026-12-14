@@ -3,11 +3,7 @@ import os
 import unittest
 from datetime import datetime
 from unittest.mock import MagicMock, patch
-import engine
-import gcal
-import personal
-import transport
-import workflow
+from cogshield import engine, gcal, personal, transport, workflow
 
 
 class Personal(unittest.TestCase):
@@ -16,19 +12,19 @@ class Personal(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.now = datetime(2026,12,15,8,30,tzinfo=gcal.KST)
         self.seq = 0
-        self.enterContext(patch("workflow.time.time",side_effect=lambda:self.now.timestamp()))
-        self.enterContext(patch("transport.datetime")).now.side_effect=lambda tz:self.now
+        self.enterContext(patch("cogshield.workflow.time.time",side_effect=lambda:self.now.timestamp()))
+        self.enterContext(patch("cogshield.transport.datetime")).now.side_effect=lambda tz:self.now
         self.enterContext(patch.dict(os.environ,COG_CALENDAR_WRITE="1",COG_MODE="offline"))
-        private = self.enterContext(patch("transport.PRIVATE"))
+        private = self.enterContext(patch("cogshield.transport.PRIVATE"))
         (private/"calendar.json").read_text.return_value='{"slack_user_id":"U1"}'
         self.busy = []
         def cal(uid):
             self.assertEqual(uid,"U1")
             return dict(engine.sample(),day="2026-12-15",now=self.now.hour*60+self.now.minute,
                         meeting=None,fixed=self.busy)
-        self.enterContext(patch("transport.calendar_plan",side_effect=cal))
-        self.enterContext(patch("workflow.calendar_plan",side_effect=cal))
-        self.write = self.enterContext(patch("workflow.write_block",return_value="etag"))
+        self.enterContext(patch("cogshield.transport.calendar_plan",side_effect=cal))
+        self.enterContext(patch("cogshield.workflow.calendar_plan",side_effect=cal))
+        self.write = self.enterContext(patch("cogshield.workflow.write_block",return_value="etag"))
 
     def send(self, command, uid="U1"):
         self.seq += 1
@@ -109,7 +105,7 @@ class Personal(unittest.TestCase):
     def test_disruption(self):
         self.send("nudge on")
         self.send("task 60 16:00 high Thesis")
-        with patch("workflow.decide",side_effect=lambda s,deep:engine.decide(s)) as model:
+        with patch("cogshield.workflow.decide",side_effect=lambda s,deep:engine.decide(s)) as model:
             card=transport.scheduled(self.db)
             self.send(self.button(card,"accept"))
             self.now=self.now.replace(hour=9,minute=35)
@@ -126,7 +122,7 @@ class Personal(unittest.TestCase):
     def test_write_guard(self):
         session=MagicMock()
         session.delete.return_value.status_code=412
-        with patch("gcal.access",return_value=("test",session)):
+        with patch("cogshield.gcal.access",return_value=("test",session)):
             with self.assertRaises(ValueError):
                 gcal.write_block("U1",{"id":"123","etag":"original"},remove=True)
             self.assertEqual(session.delete.call_args.kwargs["headers"],{"If-Match":"original"})

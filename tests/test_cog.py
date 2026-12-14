@@ -1,7 +1,7 @@
 import unittest
-from engine import *
-from workflow import *
-from transport import handle,TEAM,APP
+from cogshield.engine import *
+from cogshield.workflow import *
+from cogshield.transport import handle,TEAM,APP
 
 class Cases(unittest.TestCase):
     def setUp(self):
@@ -60,7 +60,7 @@ class Cases(unittest.TestCase):
         self.assertEqual(act(self.db,"u","3","tight")["decision"],"HOLD")
     def test_failure(self):
         from unittest.mock import patch
-        with patch("workflow.decide",side_effect=ValueError("bad data")):
+        with patch("cogshield.workflow.decide",side_effect=ValueError("bad data")):
             r=act(self.db,"u","1","plan",deep=True)
         self.assertEqual(r["decision"],"ERROR")
         self.assertFalse(r["notify"])

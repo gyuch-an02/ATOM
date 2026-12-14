@@ -1,8 +1,8 @@
 import json, sqlite3, secrets, time
 from datetime import datetime, timedelta
-import personal, wiki, onboard, care
-from engine import sample, decide, render, clock, conflicts, ProposalError
-from gcal import KST, calendar_plan, write_block
+from cogshield import personal, wiki, onboard, care
+from cogshield.engine import sample, decide, render, clock, conflicts, ProposalError
+from cogshield.gcal import KST, calendar_plan, write_block
 
 def database(path):
     db=sqlite3.connect(path)

@@ -93,19 +93,19 @@
 
 | 심사 기준 | CogShield 설계/구현 대응 | 관련 파일 |
 |---|---|---|
-| **실제 유용성 (30)** | 자연어 Slack DM(감성·피로·실제 소요 시간 포함), 12개+ 업무 빔 서치, **저부하 차분한 DM UX(3~5줄)**, **중단 복귀 메모(`pause`)** 기반 구체적 첫 5분 행동, **마감 부족 시 실행 가능한 대안(연기 트레이드오프·분할 초안·조율 메시지 초안)** 자동 준비, Google Calendar 조회·유형 분류 및 승인 등록/취소 | `care.py`, `natural.py`, `personal.py`, `engine.py`, `gcal.py` |
-| **판단 정확성 (25)** | **Defer-to-Breakpoint 보류 큐**(집중·회의 중 충돌을 깨지 않고 경계에 1회 전달), **Reactance Auto-Backoff**(반복 거절 시 스스로 개입 하향), 집중 침묵(`KEEP`)·중복(`DUPLICATE`)·거절 보류(`HOLD`), 주기적 심리 케어 펄스, **24개 개입 평가 + 4대 문헌 Ablation(`eval_bench.py`)** | `care.py`, `eval_bench.py`, `workflow.py`, `personal.py`, `transport.py`, `test_v3_core.py` |
-| **작업 완수 (20)** | `create_deep_agent`에 격리된 가상 파일시스템(`/wiki/INDEX.md`, `profile.md`, `tasks.md`, `patterns.md`)과 `read_context`, `simulate(priority, recovery)` 도구를 제공해 위키·중단 메모·성향을 읽고 대안 탐색; `evidence.py`로 실제 LLM 11단계 엔드투엔드 기록(`examples/execution.json`) 및 `examples/eval_report.json` 재현 | `reasoning.py`, `wiki.py`, `evidence.py`, `examples/execution.json`, `examples/eval_report.json` |
-| **개인화 (15)** | **Adaptive Persona + Planning-Fallacy 개인 시간 보정(`1.0x~1.5x`) + 3계층 Self-Wiki + KAIROS Dream**: 선택형 응답 맞춤 Modal 온보딩 + 실제 행동(승인·완료·고집중·소요 오차) 기반 자동 적응/승인형 드리프트 제안, **7축 단일 변수 A/B 전부 통과** | `care.py`, `onboard.py`, `wiki.py`, `personal.py`, `eval_bench.py`, `test_onboard.py`, `test_v3_core.py` |
-| **통제 및 추적 (10)** | Slack DM 버튼 승인(`accept`/`reject`/`mute`/`undo`/`book`/`unbook`/`adapt_apply`/`adapt_keep`), **`why`("방금 왜 이렇게 짰어?")**로 심리 케어 원리·참조 위키·호출 도구 투명 조회, `forget confirm` 전체 초기화, SQLite 감사 로그 + `evidence.py` LangSmith 원격 트레이싱 지원 | `workflow.py`, `transport.py`, `gcal.py`, `wiki.py`, `evidence.py` |
+| **실제 유용성 (30)** | 자연어 Slack DM(감성·피로·실제 소요 시간 포함), 12개+ 업무 빔 서치, **저부하 차분한 DM UX(3~5줄)**, **중단 복귀 메모(`pause`)** 기반 구체적 첫 5분 행동, **마감 부족 시 실행 가능한 대안(연기 트레이드오프·분할 초안·조율 메시지 초안)** 자동 준비, Google Calendar 조회·유형 분류 및 승인 등록/취소 | `cogshield/care.py`, `cogshield/natural.py`, `cogshield/personal.py`, `cogshield/engine.py`, `cogshield/gcal.py` |
+| **판단 정확성 (25)** | **Defer-to-Breakpoint 보류 큐**(집중·회의 중 충돌을 깨지 않고 경계에 1회 전달), **Reactance Auto-Backoff**(반복 거절 시 스스로 개입 하향), 집중 침묵(`KEEP`)·중복(`DUPLICATE`)·거절 보류(`HOLD`), 주기적 심리 케어 펄스, **24개 개입 평가 + 4대 문헌 Ablation(`scripts/eval_bench.py`)** | `cogshield/care.py`, `scripts/eval_bench.py`, `cogshield/workflow.py`, `cogshield/personal.py`, `cogshield/transport.py`, `tests/test_v3_core.py` |
+| **작업 완수 (20)** | `create_deep_agent`에 격리된 가상 파일시스템(`/wiki/INDEX.md`, `profile.md`, `tasks.md`, `patterns.md`)과 `read_context`, `simulate(priority, recovery)` 도구를 제공해 위키·중단 메모·성향을 읽고 대안 탐색; `scripts/evidence.py`로 실제 LLM 12단계 엔드투엔드 기록(`examples/execution.json`) 및 `examples/eval_report.json` 재현 | `cogshield/reasoning.py`, `cogshield/wiki.py`, `scripts/evidence.py`, `examples/execution.json`, `examples/eval_report.json` |
+| **개인화 (15)** | **Adaptive Persona + Planning-Fallacy 개인 시간 보정(`1.0x~1.5x`) + 3계층 Self-Wiki + KAIROS Dream**: 선택형 응답 맞춤 Modal 온보딩 + 실제 행동(승인·완료·고집중·소요 오차) 기반 자동 적응/승인형 드리프트 제안, **7축 단일 변수 A/B 전부 통과** | `cogshield/care.py`, `cogshield/onboard.py`, `cogshield/wiki.py`, `cogshield/personal.py`, `scripts/eval_bench.py`, `tests/test_onboard.py`, `tests/test_v3_core.py` |
+| **통제 및 추적 (10)** | Slack DM 버튼 승인(`accept`/`reject`/`mute`/`undo`/`book`/`unbook`/`adapt_apply`/`adapt_keep`), **`why`("방금 왜 이렇게 짰어?")**로 심리 케어 원리·참조 위키·호출 도구 투명 조회, `forget confirm` 전체 초기화, SQLite 감사 로그 + `scripts/evidence.py` LangSmith 원격 트레이싱 지원 | `cogshield/workflow.py`, `cogshield/transport.py`, `cogshield/gcal.py`, `cogshield/wiki.py`, `scripts/evidence.py` |
 
 ### 마감 전 챙겨야 할 제출 체크포인트 (2026-12-21 20:00 마감)
 
 - [ ] **이중 등록 확인**: AIFactory 대회 페이지 + Luma 행사 페이지 양쪽 등록 완료 여부
-- [ ] **LangSmith 원격 Trace 링크 확보**: `evidence.py`가 이미 7건(제안 → 거절 → 반복 보류 → 집중 침묵 → 거절 피로 피드백 → Dream 학습 → 다음 날 변경된 제안)을 실행해 `examples/execution.json`을 생성함 → `private/langsmith.key` 설정 후 `python -X utf8 evidence.py` 재실행으로 LangSmith 공유 Trace URL까지 확보 권장
-- [ ] **시연 영상 (3분 이내)**: 실제 Slack DM 자연어 입력 + Self-Wiki `dream` 전후 변화(`14:00` → `14:15`) + 집중 침묵 + 거절 후 보류 + Google 등록/취소 흐름 녹화(또는 `film.py` 보강)
-- [ ] **10쪽 내외 설명서**: 문제 정의, 사용 전후 비교, 3계층 Self-Wiki + Deep Agents 가상 파일시스템 + KAIROS Dream 아키텍처, 기존 자산/신규 구현/한계 정직하게 명시
-- [ ] **재현성 최종 점검**: 고정 커밋 해시 확정, `python -m unittest -v` 및 `python -X utf8 workflow.py` / `evidence.py` 검증, 비밀키·`private/`·`.env` 미포함 확인
+- [ ] **LangSmith 원격 Trace 링크 확보**: `private/langsmith.key` 설정 후 `.venv/bin/python -X utf8 scripts/evidence.py` 실행으로 12건의 LangSmith 공유 Trace URL 확보
+- [ ] **시연 영상 (3분 이내)**: 실제 Slack DM 자연어 입력 + Self-Wiki `dream` 전후 변화 + 집중 침묵 + Breakpoint 보류 + 거절 후 보류 + Google 등록/취소 흐름 녹화(또는 `scripts/film.py` 보강)
+- [ ] **10쪽 내외 설명서**: 1철학·3원칙, 사용 전후 비교, 3계층 Self-Wiki + Deep Agents 가상 파일시스템 + KAIROS Dream 아키텍처, Ablation 수치, 기존 자산/신규 구현/한계 정직하게 명시
+- [ ] **재현성 최종 점검**: 고정 커밋 해시 확정, `python -m unittest -v` 및 `python -X utf8 -m cogshield.workflow` / `scripts/eval_bench.py` / `scripts/evidence.py` 검증, 비밀키·`private/`·`.env` 미포함 확인
 
 ---
 
@@ -114,5 +114,6 @@
 - 대회 안내 (AIFactory): https://aifactory.space/ko/competitions/9326
 - 행사 등록 (Luma): https://luma.com/qh5j0yhv
 - LangChain Deep Agents 공식 문서: https://docs.langchain.com/oss/python/deepagents/overview
-- 본 저장소 제품 요구사항 명세서: [`CogShield_PRD_v2.md`](./CogShield_PRD_v2.md)
+- 본 저장소 철학 및 문헌 근거: [`docs/RESEARCH_FOUNDATION.md`](./docs/RESEARCH_FOUNDATION.md)
+- 본 저장소 제품 요구사항 명세서: [`docs/PRD_v2.md`](./docs/PRD_v2.md)
 - 본 저장소 실행 및 구현 경계 안내: [`README.md`](./README.md)

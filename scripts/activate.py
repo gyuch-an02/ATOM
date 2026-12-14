@@ -1,5 +1,4 @@
 """Interactive first deployment on heart3. Requires Linux user systemd."""
-from engine import ProposalError
 import getpass
 import json
 import os
@@ -10,7 +9,11 @@ import sys
 import tempfile
 import time
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from cogshield.engine import ProposalError
 CONFIG = Path.home()/".config/cogshield/bot.env"
 UNIT = Path.home()/".config/systemd/user/cogshield.service"
 PROVIDERS = {
@@ -54,8 +57,8 @@ def config(path):
 
 def verify(values):
     import requests, websocket
-    from transport import TEAM,APP
-    from engine import decide,sample
+    from cogshield.transport import TEAM,APP
+    from cogshield.engine import decide,sample
     def api(method,name):
         response=requests.post("https://slack.com/api/"+method,
             headers={"Authorization":"Bearer "+values[name]},json={},timeout=12,allow_redirects=False)
@@ -101,7 +104,7 @@ def main():
     if ctl("is-active","--quiet","cogshield.service",check=False).returncode==0:
         raise RuntimeError("Already running; existing service left intact")
     unit=UNIT.read_text().splitlines() if UNIT.is_file() else []
-    if f"ExecStart={ROOT}/.venv/bin/python -u transport.py --deep" not in unit:
+    if f"ExecStart={ROOT}/.venv/bin/python -u -m cogshield.transport --deep" not in unit:
         raise RuntimeError("Missing or different service file. Inspect existing unit before starting.")
     path=ROOT/".env" if f"EnvironmentFile={ROOT}/.env" in unit else CONFIG
     values=config(path)

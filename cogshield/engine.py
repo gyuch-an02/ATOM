@@ -130,7 +130,7 @@ def decide(s,deep=False):
           "tasks":s["tasks"],"candidates":candidates}
     calls=[]
     if deep and s.get("wiki"):
-        from reasoning import choose
+        from cogshield.reasoning import choose
         return choose(s,candidates,data)
     if deep:
         from deepagents import create_deep_agent

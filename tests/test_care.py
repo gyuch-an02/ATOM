@@ -6,15 +6,8 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-import care
-import engine
-import eval_bench
-import gcal
-import natural
-import personal
-import transport
-import wiki
-import workflow
+from cogshield import care, engine, gcal, natural, personal, transport, wiki, workflow
+from scripts import eval_bench
 
 
 class PsychologyCareAndCalmUX(unittest.TestCase):
@@ -24,9 +17,9 @@ class PsychologyCareAndCalmUX(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.folder = wiki.root(self.db, "U1")
         self.now = datetime(2026, 12, 15, 14, 2, tzinfo=gcal.KST)
-        self.enterContext(patch("workflow.time.time", side_effect=lambda: self.now.timestamp()))
-        self.enterContext(patch("transport.datetime")).now.side_effect = lambda tz: self.now
-        private = self.enterContext(patch("transport.PRIVATE"))
+        self.enterContext(patch("cogshield.workflow.time.time", side_effect=lambda: self.now.timestamp()))
+        self.enterContext(patch("cogshield.transport.datetime")).now.side_effect = lambda tz: self.now
+        private = self.enterContext(patch("cogshield.transport.PRIVATE"))
         (private / "calendar.json").read_text.return_value = json.dumps({"slack_user_id": "U1"})
 
     def test_care_strategies_cover_core_theories(self):
@@ -92,12 +85,12 @@ class PsychologyCareAndCalmUX(unittest.TestCase):
         personal.save(self.db, "U1", st)
         self.db.commit()
         cal = dict(engine.sample(), day="2026-12-15", now=842, meeting=None, fixed=[], events=[[780, 840, "meeting"]])
-        with patch("transport.calendar_plan", return_value=cal):
+        with patch("cogshield.transport.calendar_plan", return_value=cal):
             msg = transport.scheduled(self.db)
         self.assertIsNotNone(msg)
         self.assertIn("회의 수고하셨어요", msg["text"])
         # Same pulse does not fire twice
-        with patch("transport.calendar_plan", return_value=cal):
+        with patch("cogshield.transport.calendar_plan", return_value=cal):
             self.assertIsNone(transport.scheduled(self.db))
 
     def test_eval_bench_all_pass(self):

@@ -8,8 +8,8 @@ Grounded in five established work-psychology frameworks:
 5. Job Demand-Control & Zeigarnik Effect (Karasek / Zeigarnik) — offload interrupted loops via handoff memos and restore control with concrete trade-offs when deadlines are tight.
 """
 from datetime import date
-from engine import clock, options
-import onboard
+from cogshield.engine import clock, options
+from cogshield import onboard
 
 STRATEGIES = {
     "flow_protection": {

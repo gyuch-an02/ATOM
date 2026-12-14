@@ -6,15 +6,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-import care
-import engine
-import eval_bench
-import gcal
-import natural
-import personal
-import transport
-import wiki
-import workflow
+from cogshield import care, engine, gcal, natural, personal, transport, wiki, workflow
+from scripts import eval_bench
 
 
 class V3CoreMechanisms(unittest.TestCase):
@@ -24,9 +17,9 @@ class V3CoreMechanisms(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.folder = wiki.root(self.db, "U1")
         self.now = datetime(2026, 12, 15, 10, 0, tzinfo=gcal.KST)
-        self.enterContext(patch("workflow.time.time", side_effect=lambda: self.now.timestamp()))
-        self.enterContext(patch("transport.datetime")).now.side_effect = lambda tz: self.now
-        private = self.enterContext(patch("transport.PRIVATE"))
+        self.enterContext(patch("cogshield.workflow.time.time", side_effect=lambda: self.now.timestamp()))
+        self.enterContext(patch("cogshield.transport.datetime")).now.side_effect = lambda tz: self.now
+        private = self.enterContext(patch("cogshield.transport.PRIVATE"))
         (private / "calendar.json").read_text.return_value = json.dumps({"slack_user_id": "U1"})
 
     def test_breakpoint_deferral_holds_during_focus_and_releases_at_boundary(self):
@@ -41,7 +34,7 @@ class V3CoreMechanisms(unittest.TestCase):
         cal = dict(engine.sample(), day="2026-12-15", now=600, meeting=None, fixed=[[840, 900]], events=[[840, 900, "meeting"]])
 
         # At 10:00 (mid focus block T1): must DEFER silently, NOT interrupt!
-        with patch("transport.calendar_plan", return_value=cal):
+        with patch("cogshield.transport.calendar_plan", return_value=cal):
             self.assertIsNone(transport.scheduled(self.db))
         saved = personal.load(self.db, "U1")
         self.assertEqual(saved["deferred"]["release_at"], 630)
@@ -52,8 +45,8 @@ class V3CoreMechanisms(unittest.TestCase):
         # At 10:30 (natural breakpoint after T1 ends): must RELEASE and deliver re-plan!
         self.now = datetime(2026, 12, 15, 10, 30, tzinfo=gcal.KST)
         cal["now"] = 630
-        with patch("transport.calendar_plan", return_value=cal), \
-             patch("workflow.decide", side_effect=lambda s, deep: engine.decide(s)):
+        with patch("cogshield.transport.calendar_plan", return_value=cal), \
+             patch("cogshield.workflow.decide", side_effect=lambda s, deep: engine.decide(s)):
             reply = transport.scheduled(self.db)
         self.assertIsNotNone(reply)
         self.assertIn("후속 분석", reply["text"])

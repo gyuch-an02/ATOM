@@ -1,12 +1,18 @@
 """Isolated, synthetic end-to-end examples. Never opens the live Slack database or Calendar."""
 import json
 import os
+import sys
 from datetime import datetime,timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import activate, care, engine, personal, wiki, workflow
-from gcal import KST
+ROOT=Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0,str(ROOT))
+
+from scripts import activate
+from cogshield import care, engine, personal, wiki, workflow
+from cogshield.gcal import KST
 
 
 def examples(db,run):
@@ -84,7 +90,7 @@ def main():
     for key in ("COG_MODEL","OPENAI_API_KEY","GOOGLE_API_KEY","ANTHROPIC_API_KEY"):
         if key in config:
             os.environ[key]=config[key]
-    keyfile=Path("private/langsmith.key")
+    keyfile=ROOT/"private/langsmith.key"
     remote=keyfile.is_file() and bool(keyfile.read_text().strip())
     os.environ["LANGSMITH_TRACING"]="true" if remote else "false"
     if remote:
@@ -116,14 +122,14 @@ def main():
         finally:
             db.close()
     data={"model":config["COG_MODEL"],"synthetic":True,"changes":changes,"runs":rows}
-    Path("examples").mkdir(exist_ok=True)
-    out_file=Path("examples/execution.json")
+    (ROOT/"examples").mkdir(exist_ok=True)
+    out_file=ROOT/"examples/execution.json"
     out_file.write_text(json.dumps(data,ensure_ascii=False,indent=2)+"\n")
     out_file.chmod(0o644)
     if remote:
         client.flush(timeout=30)
         links=[client.get_run_url(run=client.read_run(i),project_name="CogShield-Synthetic") for i in ids]
-        Path("private/trace-links.txt").write_text("\n".join(links)+"\n")
+        (ROOT/"private/trace-links.txt").write_text("\n".join(links)+"\n")
         print("verified remote traces",len(links))
 
 

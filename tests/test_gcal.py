@@ -2,10 +2,10 @@ import unittest
 from datetime import datetime
 from unittest.mock import patch, MagicMock
 
-import gcal
-from engine import conflicts
-from transport import APP, TEAM, handle
-from workflow import database
+from cogshield import gcal
+from cogshield.engine import conflicts
+from cogshield.transport import APP, TEAM, handle
+from cogshield.workflow import database
 
 
 class GoogleCalendar(unittest.TestCase):
@@ -42,7 +42,7 @@ class GoogleCalendar(unittest.TestCase):
                 session.assert_not_called()
             response=session.return_value.__enter__.return_value.post.return_value
             response.json.return_value={"calendars":{"id":{"busy":[]}}}
-            with patch("gcal.busy_minutes",return_value=[[540,720]]) as busy:
+            with patch("cogshield.gcal.busy_minutes",return_value=[[540,720]]) as busy:
                 result=handle(db,env)
                 busy.assert_called_once()
             self.assertIn("Google Calendar",result["text"])

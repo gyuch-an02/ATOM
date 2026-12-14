@@ -4,7 +4,7 @@ import os
 import re
 from typing import Literal
 from pydantic import BaseModel, Field
-from engine import clock
+from cogshield.engine import clock
 
 
 class Intent(BaseModel):

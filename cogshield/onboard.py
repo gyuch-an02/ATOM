@@ -1,6 +1,6 @@
 """Onboarding session and work-style psychological traits with response-specific Slack Block Kit UI."""
-from engine import clock
-from natural import normalize_time
+from cogshield.engine import clock
+from cogshield.natural import normalize_time
 
 TRAIT_LABELS = {
     "pressure": {

@@ -2,8 +2,8 @@ import unittest
 from unittest.mock import patch,MagicMock
 from pathlib import Path
 import os, sys
-import activate
-from transport import APP,TEAM
+from scripts import activate
+from cogshield.transport import APP,TEAM
 
 class Activation(unittest.TestCase):
     def test_selection(self):
@@ -19,7 +19,7 @@ class Activation(unittest.TestCase):
         req,ws=MagicMock(),MagicMock()
         req.post.return_value.json.side_effect=[dict(ok=True,team_id=TEAM,bot_id="B"),dict(ok=True,url="unused")]
         ws.create_connection.return_value.recv.return_value=json.dumps({"type":"hello","connection_info":{"app_id":APP}})
-        with patch.dict(sys.modules,{"requests":req,"websocket":ws}),patch.dict(os.environ,{},clear=True),patch("engine.decide",return_value={"mode":"deepagents","decision":"PROPOSE","plan":{"id":"rest"},"calls":["routine","tasks","profile","calendar","candidates"]}) as model:
+        with patch.dict(sys.modules,{"requests":req,"websocket":ws}),patch.dict(os.environ,{},clear=True),patch("cogshield.engine.decide",return_value={"mode":"deepagents","decision":"PROPOSE","plan":{"id":"rest"},"calls":["routine","tasks","profile","calendar","candidates"]}) as model:
             with patch("builtins.print"):
                 activate.verify({"SLACK_BOT_TOKEN":"dummy","SLACK_APP_TOKEN":"dummy"})
             model.assert_called_once()
@@ -32,7 +32,7 @@ class Activation(unittest.TestCase):
         ws.create_connection.assert_not_called()
 
     def test_model_validation(self):
-        from engine import decide, sample, ProposalError
+        from cogshield.engine import decide, sample, ProposalError
         module=MagicMock()
         def agent(*,tools,**kwargs):
             for tool in tools[:count]:
@@ -50,18 +50,18 @@ class Activation(unittest.TestCase):
 
     def test_first_setup_survives_model_failure(self):
         from tempfile import TemporaryDirectory
-        from engine import ProposalError
+        from cogshield.engine import ProposalError
         with TemporaryDirectory() as directory:
             env=Path(directory)/"bot.env"
             env.write_text("COG_MODEL=openai:gpt-5.4-mini\nOPENAI_API_KEY=\n")
             env.chmod(0o600)
             unit=Path(directory)/"service"
-            unit.write_text(f"ExecStart={activate.ROOT}/.venv/bin/python -u transport.py --deep")
+            unit.write_text(f"ExecStart={activate.ROOT}/.venv/bin/python -u -m cogshield.transport --deep")
             with patch.multiple(activate,CONFIG=env,UNIT=unit), \
                  patch.dict(os.environ,{},clear=True),patch("sys.stdin.isatty",return_value=True), \
                  patch("os.umask"),patch("os.chdir"),patch("subprocess.run",return_value=MagicMock(returncode=1)), \
                  patch("getpass.getpass",side_effect=["dummy","dummy-bot","dummy-app"]) as prompt, \
-                 patch("activate.verify",side_effect=ProposalError("invalid candidate_id")):
+                 patch("scripts.activate.verify",side_effect=ProposalError("invalid candidate_id")):
                 for _ in range(2):
                     with self.assertRaisesRegex(RuntimeError,"Deep Agents: invalid candidate_id"):
                         activate.main()

@@ -1,10 +1,13 @@
 """Render a captioned visual replay from offline execution records."""
 from pathlib import Path
-import json,subprocess,os,shutil
+import json,subprocess,os,shutil,sys
 from PIL import Image,ImageDraw,ImageFont
 from functools import lru_cache
-from engine import clock,fixture,baseline
-R=json.load(open("replay.json",encoding="utf8"))
+ROOT=Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0,str(ROOT))
+from cogshield.engine import clock,fixture,baseline
+R=json.load(open(ROOT/"examples/replay.json",encoding="utf8"))
 FF=os.getenv("FFMPEG") or shutil.which("ffmpeg") or r"C:\Program Files\Shotcut\ffmpeg.exe"
 K="#0C3440"; W="#FFFFFF"; G="#107563"; M="#4E6871"; P="#E6F4EC"; A="#A64C28"
 @lru_cache(None)

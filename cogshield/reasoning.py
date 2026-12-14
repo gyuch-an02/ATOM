@@ -2,8 +2,8 @@
 import json
 import os
 import re
-from engine import options, ProposalError
-from wiki import MARK
+from cogshield.engine import options, ProposalError
+from cogshield.wiki import MARK
 
 PROMPT = """You are CogShield, a Korean graduate student's planning agent.
 First use read_file on /wiki/INDEX.md. Read /wiki/tasks.md for real titles and /wiki/patterns.md for history.

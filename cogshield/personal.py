@@ -1,9 +1,8 @@
 """Single-user planning inputs and Self-Wiki preferences."""
 import json
 import re
-import care
-import onboard
-from engine import baseline, clock, conflicts
+from cogshield import care, onboard
+from cogshield.engine import baseline, clock, conflicts
 
 HELP = """개인 계획 · Slack DM
 onboard · 성향 기준선 설정 (선택 · 안 해도 실제 패턴에 자동 적응)

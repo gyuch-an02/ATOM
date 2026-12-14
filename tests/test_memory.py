@@ -5,7 +5,7 @@ import unittest
 from datetime import datetime,timedelta
 from pathlib import Path
 from unittest.mock import patch
-import engine, personal, wiki, workflow, transport, gcal
+from cogshield import engine, personal, wiki, workflow, transport, gcal
 
 
 class Memory(unittest.TestCase):
@@ -61,7 +61,7 @@ class Memory(unittest.TestCase):
     def test_natural_dm_only(self):
         payload=dict(api_app_id=transport.APP,team_id=transport.TEAM,event_id="1",
                      event=dict(type="message",channel_type="im",user="U1",text="논문 수정 1시간 추가해줘"))
-        with patch("transport.PRIVATE") as base,patch.dict(os.environ,COG_MODE="deep"),patch("natural.interpret",return_value=("task 60 18:00 high 논문 수정",None)) as n:
+        with patch("cogshield.transport.PRIVATE") as base,patch.dict(os.environ,COG_MODE="deep"),patch("cogshield.natural.interpret",return_value=("task 60 18:00 high 논문 수정",None)) as n:
             (base/"calendar.json").read_text.return_value=json.dumps({"slack_user_id":"U1"})
             result=transport.handle(self.db,dict(type="events_api",payload=payload))
             self.assertIn("논문 수정",result["text"])
@@ -93,7 +93,7 @@ class Memory(unittest.TestCase):
             payload=dict(api_app_id=transport.APP,team_id=transport.TEAM,event_id=seq,
                          event=dict(type="message",channel_type="im",user="U1",text=text))
             return transport.handle(self.db,dict(type="events_api",payload=payload))
-        with patch("transport.PRIVATE") as base,patch.dict(os.environ,COG_MODE="offline"):
+        with patch("cogshield.transport.PRIVATE") as base,patch.dict(os.environ,COG_MODE="offline"):
             (base/"calendar.json").read_text.return_value=json.dumps({"slack_user_id":"U1"})
             self.assertIn("메모를 저장했습니다",send("note 오후 2시 이후엔 논문 대신 행정","n1")["text"])
             self.assertIn("오후 2시 이후엔 논문 대신 행정",send("notes","n2")["text"])
@@ -107,7 +107,7 @@ class Memory(unittest.TestCase):
             self.assertIn("비웠습니다",send("note clear","n5")["text"])
 
     def test_natural_normalization_and_extended_intents(self):
-        import natural
+        from cogshield import natural
         state={"tasks":{"1":["논문",60,1020,1]},"preferred":570,"profile":"guided"}
         cmd,hint=natural.map_intent(natural.Intent(action="add",title="메일 정리",minutes=12,due="9:30",high=False),state)
         self.assertIsNone(hint)
@@ -123,7 +123,7 @@ class Memory(unittest.TestCase):
 
     def test_reasoning_fenced_json_and_profile_note_guard(self):
         import sys
-        import reasoning
+        from cogshield import reasoning
         from unittest.mock import MagicMock
         self.assertEqual(reasoning._parse_json('```json\n{"decision":"PROPOSE"}\n```')["decision"],"PROPOSE")
         with self.assertRaisesRegex(engine.ProposalError,"invalid model JSON"):
