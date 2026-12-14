@@ -46,7 +46,8 @@ def options(s):
     fresh=report and 0<=now-report[2]<=60
     tired=bool(fresh and report[1]>=4)
     fixed=s["fixed"]+([s["meeting"]] if s["meeting"] else [])
-    pause=[now,now+15] if tired else [660,675] if now<540 else None
+    earliest=s.get("earliest",now)
+    pause=[earliest,earliest+15] if tired and earliest+15<=1080 else [660,675] if now<540 else None
     if pause and any(conflicts(pause,b) for b in fixed):
         pause=None
     proposals=[]
@@ -56,7 +57,7 @@ def options(s):
         for name,length,due,hard in s["tasks"]:
             choices=[]
             release=s["release"].get(name,540)
-            for t in range((max(release,now)+4)//5*5,min(due,1080)-length+1,5):
+            for t in range((max(release,earliest)+4)//5*5,min(due,1080)-length+1,5):
                 if any(conflicts((t,t+length),b) for b in busy):
                     continue
                 cost=0

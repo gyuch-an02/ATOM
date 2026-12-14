@@ -27,23 +27,30 @@ def busy_minutes(data, calendar_id, start):
     return sorted(busy)
 
 
-def calendar_plan(user):
+def access(user, write=False):
     config = json.loads((PRIVATE / "calendar.json").read_text())
     if not user or user != config["slack_user_id"]:
         raise PermissionError
     cid = config["calendar_id"]
     if not cid or cid != os.getenv("COG_ALLOWED_CALENDAR"):
         raise PermissionError("Calendar not allowed")
+    if write and os.getenv("COG_CALENDAR_WRITE") != "1":
+        raise PermissionError("Calendar writes disabled")
     from google.auth.transport.requests import AuthorizedSession
     from google.oauth2.service_account import Credentials
     credentials = Credentials.from_service_account_file(
         PRIVATE / "google.json",
-        scopes=["https://www.googleapis.com/auth/calendar.events.freebusy"])
+        scopes=["https://www.googleapis.com/auth/calendar.events"+("" if write else ".freebusy")])
+    return cid, AuthorizedSession(credentials)
+
+
+def calendar_plan(user):
+    cid, session = access(user)
     now = datetime.now(KST)
     start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     if now.hour >= 18:
         start += timedelta(days=1)
-    with AuthorizedSession(credentials) as session:
+    with session:
         response = session.post("https://www.googleapis.com/calendar/v3/freeBusy",
             json={"timeMin": start.isoformat(), "timeMax": (start+timedelta(days=1)).isoformat(),
                   "items": [{"id": cid}]}, timeout=10, allow_redirects=False)
@@ -53,3 +60,33 @@ def calendar_plan(user):
     context.update(day=start.date().isoformat(), meeting=None, fixed=busy,
                    now=max(510, ceil((now-start).total_seconds()/300)*5))
     return context
+
+
+def write_block(user, event, remove=False):
+    from urllib.parse import quote
+    cid, session = access(user, write=True)
+    url = "https://www.googleapis.com/calendar/v3/calendars/"+quote(cid,safe="")+"/events"
+    item = url+"/"+event["id"]
+    with session:
+        if remove:
+            response = session.delete(item,headers={"If-Match":event["etag"]},
+                                      params={"sendUpdates":"none"},timeout=10,allow_redirects=False)
+            if response.status_code == 412:
+                raise ValueError("Calendar event edited")
+            if response.status_code not in (204,410):
+                response.raise_for_status()
+                raise ValueError("Could not confirm deletion")
+            return
+        day = datetime.fromisoformat(event["day"]).replace(tzinfo=KST)
+        def moment(m):
+            return {"dateTime":(day+timedelta(minutes=m)).isoformat(),"timeZone":"Asia/Seoul"}
+        body = dict(id=event["id"],summary="CogShield · "+event["title"],
+                    start=moment(event["start"]),end=moment(event["end"]),
+                    visibility="private",reminders={"useDefault":False},
+                    extendedProperties={"private":{"cogshield":event["id"]}})
+        response = session.post(url,json=body,params={"sendUpdates":"none"},timeout=10,allow_redirects=False)
+        response.raise_for_status()
+        obj = response.json()
+        if obj["id"]!=event["id"] or obj["extendedProperties"]["private"]["cogshield"]!=event["id"]:
+            raise ValueError("Unexpected event")
+        return obj["etag"]
