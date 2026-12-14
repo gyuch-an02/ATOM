@@ -67,7 +67,7 @@ Slack DM에서 `calendar` 또는 `/cogshield calendar`를 사용한다. 한국 �
 
 1. Google Cloud 프로젝트에서 Calendar API를 활성화하고 프로젝트 역할 없이 서비스 계정을 만든다. 테스트 캘린더의 공유 설정에서 해당 서비스 계정 이메일에 한가함/바쁨 조회 권한만 부여한다.
 2. 저장소에서 `mkdir -p -m 700 private` 실행 후 서비스 계정 키를 `private/google.json`에 보관한다. `private/calendar.json`에 아래 형식으로 Slack 멤버 ID와 캘린더 ID를 지정한다. 개인 기본 캘린더는 계정 이메일을 쓴다. 서비스 계정의 기본 캘린더를 뜻하는 primary는 사용하지 않는다.
-3. `chmod 600 private/google.json private/calendar.json`으로 제한한다. 두 파일은 Git에서 제외된다. 설정은 매 요청마다 읽는다. 권한이나 조회 오류가 있으면 시연 일정으로 대체하지 않고 DM으로 실패를 알린다.
+3. `chmod 600 private/google.json private/calendar.json`으로 제한한다. 두 파일은 Git에서 제외된다. 사용자 서비스의 별도 systemd 설정에 `[Service]` 아래 `Environment=COG_ALLOWED_CALENDAR=example@gmail.com`을 실제 테스트 계정으로 지정하고 daemon-reload 후 서비스를 재시작한다. 허용 ID가 없거나 JSON의 ID와 다르면 Google 인증 전에 중단한다. 권한이나 조회 오류가 있으면 시연 일정으로 대체하지 않고 DM으로 실패를 알린다.
 
 ```json
 {"slack_user_id":"U0123456789","calendar_id":"example@gmail.com"}

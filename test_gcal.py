@@ -30,11 +30,16 @@ class GoogleCalendar(unittest.TestCase):
         (private/"calendar.json").read_text.return_value = gcal.json.dumps(
             {"calendar_id":"id","slack_user_id":"U1"})
         with patch.object(gcal,"PRIVATE",private), patch("google.oauth2.service_account.Credentials.from_service_account_file") as credentials, \
-             patch("google.auth.transport.requests.AuthorizedSession") as session, patch.dict("os.environ",COG_MODE="offline"):
+             patch("google.auth.transport.requests.AuthorizedSession") as session, patch.dict("os.environ",COG_MODE="offline",COG_ALLOWED_CALENDAR="id"):
             payload["user_id"]="U2"
             self.assertIn("조회할 수 없습니다",handle(db,env)["text"])
             credentials.assert_not_called()
             payload["user_id"]="U1"
+            with patch.dict("os.environ",COG_ALLOWED_CALENDAR="other"):
+                with self.assertRaises(PermissionError):
+                    gcal.calendar_plan("U1")
+                credentials.assert_not_called()
+                session.assert_not_called()
             response=session.return_value.__enter__.return_value.post.return_value
             response.json.return_value={"calendars":{"id":{"busy":[]}}}
             with patch("gcal.busy_minutes",return_value=[[540,720]]) as busy:

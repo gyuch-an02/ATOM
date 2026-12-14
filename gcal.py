@@ -1,6 +1,7 @@
 """Google Calendar busy intervals for one Slack user, in KST."""
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from math import ceil, floor
 from pathlib import Path
 
@@ -31,8 +32,8 @@ def calendar_plan(user):
     if not user or user != config["slack_user_id"]:
         raise PermissionError
     cid = config["calendar_id"]
-    if not cid:
-        raise ValueError("Missing calendar ID")
+    if not cid or cid != os.getenv("COG_ALLOWED_CALENDAR"):
+        raise PermissionError("Calendar not allowed")
     from google.auth.transport.requests import AuthorizedSession
     from google.oauth2.service_account import Credentials
     credentials = Credentials.from_service_account_file(
