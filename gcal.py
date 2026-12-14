@@ -44,6 +44,34 @@ def access(user, write=False):
     return cid, AuthorizedSession(credentials)
 
 
+def event_types(user,start):
+    """Classify locally; titles, descriptions and attendees never leave this function."""
+    from urllib.parse import quote
+    cid,session=access(user,write=True)
+    url="https://www.googleapis.com/calendar/v3/calendars/"+quote(cid,safe="")+"/events"
+    params=dict(timeMin=start.isoformat(),timeMax=(start+timedelta(days=1)).isoformat(),
+                singleEvents="true",fields="items(summary,start,end,transparency),nextPageToken")
+    groups={"meeting":("회의","미팅","세미나","연구 모임","저널 클럽","스터디","meeting"),
+            "meal":("식사","점심","저녁","lunch"),"exercise":("헬스","운동"),
+            "research":("연구","논문","분석")}
+    events=[]
+    with session:
+        while True:
+            res=session.get(url,params=params,timeout=10,allow_redirects=False)
+            res.raise_for_status()
+            page=res.json()
+            for item in page.get("items",[]):
+                if item.get("transparency")=="transparent" or "dateTime" not in item["start"]:
+                    continue
+                title=item.get("summary","").lower()
+                tag=next((k for k,words in groups.items() if any(w in title for w in words)),"busy")
+                a,b=[datetime.fromisoformat(item[k]["dateTime"]) for k in ("start","end")]
+                events.append([max(0,floor((a-start).total_seconds()/60)),min(1440,ceil((b-start).total_seconds()/60)),tag])
+            if not page.get("nextPageToken"):
+                return sorted(events)
+            params["pageToken"]=page["nextPageToken"]
+
+
 def calendar_plan(user):
     cid, session = access(user)
     now = datetime.now(KST)
@@ -59,6 +87,8 @@ def calendar_plan(user):
     context = sample()
     context.update(day=start.date().isoformat(), meeting=None, fixed=busy,
                    now=max(510, ceil((now-start).total_seconds()/300)*5))
+    if os.getenv("COG_CALENDAR_WRITE")=="1":
+        context["events"]=event_types(user,start)
     return context
 
 

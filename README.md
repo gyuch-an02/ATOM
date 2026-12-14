@@ -1,6 +1,8 @@
 # CogShield · Personal Cognitive Orchestrator
 
-대학원생의 14일 집중 패턴과 피로 보고, 일정 충돌을 기반으로 업무와 휴식 배치를 제안하는 해커톤 프로토타입이다. 기존 연결용 봇에 실제 후보 계산, Deep Agents 경로, 승인 상태와 재생 테스트를 추가했다.
+> **"더 많은 일을 밀어 넣는 AI가 아니라, 당신의 뇌가 감당할 수 있는 흐름을 지켜주는 AI."**
+
+CogShield는 **지켜준다(침묵·Breakpoint 보류·Reactance 후퇴) · 맞춰간다(Self-Wiki·Adaptive Persona·Planning Fallacy 시간 보정) · 덜어준다(중단 복귀 메모·첫 5분·마감 대안·저부하 DM)** 3대 원칙을 바탕으로 설계된 2026 LangChain Personal Agent Hackathon 출품작이다. 문헌 근거와 설계 철학은 [RESEARCH_FOUNDATION.md](docs/RESEARCH_FOUNDATION.md)에 정리했다.
 
 ## 1. 인증 없이 재현하기
 
@@ -11,63 +13,83 @@ python -m unittest -v
 python -X utf8 workflow.py
 ```
 
-replay.json은 합성 자료를 이용한 규칙 실행 결과다. 아침 배정 → 승인 → 집중 보호 → 회의 연장 및 피로 보고 → 거절 → 동일 상황 보류 → 자율형 비교 → 적용 및 취소 → 촉박한 마감 → 오후형 비교 순으로 진행한다. 영상 재생성은 Pillow, ffmpeg, 한글 폰트가 필요하다. FONT_REG, FONT_BOLD, FFMPEG를 지정하고 python film.py를 실행한다. 영상의 자막은 기본 합성 시나리오 전용이다.
+`replay.json`은 합성 자료를 이용한 규칙 실행 결과다. 아침 배정 → 승인 → 집중 보호(침묵) → 회의 연장 및 피로 보고 → 거절 → 동일 상황 보류 → 자율형 비교 → 적용 및 취소 → 촉박한 마감 → 오후형 비교 순으로 진행한다.
+Self-Wiki + Dream 학습 전후 비교까지 포함한 실제 Deep Agents 합성 검증 기록은 `examples/execution.json`에 있으며, `python -X utf8 evidence.py`로 재현할 수 있다(`private/langsmith.key`가 있으면 LangSmith 원격 Trace도 함께 기록한다).
+영상 재생성은 Pillow, ffmpeg, 한글 폰트가 필요하다. `FONT_REG`, `FONT_BOLD`, `FFMPEG`를 지정하고 `python film.py`를 실행한다.
 
-## 2. Deep Agents
+## 2. Deep Agents · Self-Wiki · KAIROS Dream
 
 ```bash
 python -m pip install -r requirements.txt
 python -X utf8 workflow.py --deep
+python -X utf8 evidence.py
 python transport.py --deep
 ```
 
-COG_MODEL은 anthropic:claude-sonnet-5-5, google_genai:gemini-3.5-flash-lite 또는 openai:모델명 중 하나다. 해당 공급자 키 하나만 ANTHROPIC_API_KEY, GOOGLE_API_KEY 또는 OPENAI_API_KEY에 설정한다. 실제 모델은 유료 API 요청을 보낼 수 있다. --deep 실행 시 read_routine, read_calendar, read_profile, read_tasks, compare_plans를 모두 호출해야 한다. 모델은 후보 ID와 근거, 첫 행동을 선택한다. 도구 누락, 잘못된 JSON 또는 허용되지 않은 후보는 오류 처리한다. 모델 오류 시 규칙 모드로 전환하지 않는다. 저장된 calls는 도구 이름 목록이며 전체 LangSmith trace와 다르다.
+- **Self-Wiki 3계층 구조 (`wiki.py`)**:
+  - **L1 인덱스 (`/wiki/INDEX.md`)**: 선호 시각, 개인 메모 수, 미완료/지연(3일 이상) 업무 수, 학습된 가설 수, 마지막 정리일, 일일 로그 수를 요약한 라이브 포인터.
+  - **L2 정제 기억 (`/wiki/profile.md`, `/wiki/tasks.md`, `/wiki/patterns.md`)**: 명시적 선호와 Slack `note` 메모, 실제 업무명·마감(`HH:MM`)·인지 요구도(`high`/`low`), 그리고 2일 이상 반복 관찰된 근거 기반 가설(`log/YYYY-MM-DD.md` 인용 + 명시적 설정과의 충돌 해소 표기).
+  - **L3 일일 로그 (`private/<uid-hash>/wiki/log/YYYY-MM-DD.md`)**: Append-only 원시 이벤트·거절 사유·피로 보고 기록(14일 보존 후 자동 정리, 모델에 직접 노출하지 않음).
+- **Deep Agents 추론 (`reasoning.py`)**:
+  - 개인 계획 시 `create_deep_agent`에 요청별 격리된 가상 파일시스템(`/wiki/*.md`)과 `read_context`, `simulate(priority, recovery)` 도구를 제공한다.
+  - 에이전트는 반드시 `/wiki/INDEX.md` → `/wiki/tasks.md`·`/wiki/patterns.md`(개인 메모가 있으면 `/wiki/profile.md` 포함)를 `read_file`로 읽고 `read_context`와 `simulate`를 호출해 대안을 검증한다.
+  - 실제 업무 제목을 근거로 구체적인 **첫 5분 행동**을 만들고, 읽은 위키 경로를 `sources`로 인용한다. 시간 겹침·마감·불필요 미배정 여부는 코드 가드레일이 최종 검증하며, 오류 시 규칙 모드로 임의 폴백하지 않는다.
+- **지켜준다 · Breakpoint 보류 & Reactance 자동 후퇴 (`care.py`, `transport.py`, `wiki.py`)**:
+  - 집중 블록·회의 도중 중요 일정 충돌이 생기면 즉시 끼어들지 않고 **보류 큐(`DEFER`)에 담아 두었다가 블록/회의가 끝나는 자연 경계(Breakpoint)에 딱 1번 전달**한다 (Mark et al., 2008; Iqbal & Bailey, 2008).
+  - 최근 14일간 거절이 서로 다른 2일 이상 누적되면 **Reactance Backoff**가 자동 작동해 하루 알림 상한을 1회로 낮추고 선택적 알림을 스스로 멈춘다 (Deci & Ryan, 2000; Brehm, 1966).
+- **맞춰간다 · 개인 시간 오차 보정 (Planning Fallacy Calibration)**:
+  - `done 1 75` 또는 자연어(*"논문 수정 끝냈는데 75분 걸렸어"*)로 실제 소요 시간이 2회 이상 쌓이면 `dream`이 유형별 개인 보정 계수(`1.0x~1.5x`)를 학습해 향후 계획에 여유 있게 반영한다 (Buehler et al., 1994).
+- **심리 이론 기반 자율 케어 & 저부하 UX (`care.py`, `personal.py`, `workflow.py`)**:
+  - **5가지 비임상 작업·인지 심리 이론 적용**: 몰입 보호(Flow Theory — 집중 중 침묵), 주의 회복·인지 부하(Attention Restoration / Sweller — 고피로 시 회복 우선 및 간결한 3~5줄 카드), 실행 의도(Implementation Intentions — 중단 메모 `pause` 기반 구체적 첫 5분 복귀 행동), 자기결정이론(SDT — 고자율성 사용자의 선택적 알림 억제 및 선택형 톤), 직무요구-통제·자이가르닉(Karasek / Zeigarnik — 시간 부족 시 덜 급한 업무 연기 대안·분할 초안·일정 조율 메시지 초안 자동 준비).
+  - **주기적 케어 펄스**: 전날 고피로(`>=4`) 다음 날 아침 안부, 45분 이상 회의 직후 컨디션 체크, 7일 주기 적응형 성향 재점검을 하루 알림 상한과 집중 보호 규칙 안에서 조용히 실행한다.
+  - **투명한 근거 조회 (`why`)**: 평소 DM은 불필요한 메타데이터 없이 차분하게 유지하고, `why` 또는 `"방금 왜 이렇게 짰어?"` 요청 시 적용된 심리 케어 원리·참조 위키 경로(`sources`)·호출 도구(`calls`)를 투명하게 설명한다.
+- **선택형 온보딩 + 적응형 페르소나 (`onboard.py`, `wiki.py`, `personal.py`)**:
+  - **응답 유형 맞춤 Slack Modal (`onboard` / `/cogshield onboard`)**: 고정 페르소나 강제가 아닌 가벼운 초기 기준선으로, 항목별 최적 Block Kit UI(`timepicker` 집중 시각, `radio_buttons` 마감 압박·착수 부담, `static_select` 자율성·회복 방식, `plain_text_input` 자유 메모)와 자연어 DM 입력을 모두 지원한다.
+  - **Trait 5축의 실제 동작 반영**: 마감 압박(`high` 30분 / `medium` 15분 소프트 버퍼), 착수 부담(첫 5분 안내 ON/OFF), 자율성·방해 민감도(`high` 시 하루 알림 1회 상한 + 선택적 회복 제안 보류), 회복 선호(`immediate` 시 첫날부터 회의 직후 15분 버퍼).
+  - **Adaptive Persona (KAIROS식 행동 학습)**: 온보딩을 건너뛰거나 초기 설정과 실제 패턴이 달라도, 승인한 블록 시각·업무 완료 시각·고집중 체크인(`activity_minutes`)이 서로 다른 2일 이상 특정 시간대(예: 오후 14:00–17:00)에 몰리면 `dream` 정리 루프가 이를 자동 포착한다. 명시적 선호가 없으면 즉시 자동 반영하고, 기존 설정과 2시간 이상 어긋나면 몰래 덮어쓰지 않고 `[관찰 리듬 HH:MM 적용]` / `[기존 설정 유지]` 버튼으로 적응을 제안한다.
+- **KAIROS식 Dream 정리 (`wiki.consolidate`)**:
+  - 매일 23:00 자동 실행(`night`) 또는 Slack `dream` 명령으로 L3 일일 로그를 정제해 2일 이상 반복된 신호(`break`, `tired`, `autonomy`, `early`)를 `patterns.md`에 승격하고(명시적 선호와의 충돌 자동 해소), 14일이 지난 로그는 소멸시킨다.
+  - 예: 서로 다른 이틀에 걸쳐 회의 직후 휴식 필요(`break`)를 기록하고 `dream`을 실행하면, 다음 날부터 회의 직후 15분 회복 여유가 자동 반영된다(`14:00` → `14:15`).
+- **모델 설정**: `COG_MODEL`은 `anthropic:claude-sonnet-5-5`, `google_genai:gemini-3.5-flash-lite`, `openai:모델명` 중 하나를 사용한다. 해당 공급자 키 하나만 설정한다.
 
-## 3. Slack
+## 3. Slack DM (자연어 + 명령어)
 
-Socket Mode 앱과 워크스페이스는 transport.py의 APP, TEAM으로 제한한다. SLACK_BOT_TOKEN과 connections:write 범위의 SLACK_APP_TOKEN을 사용한다. python transport.py는 오프라인 정책으로 실제 Slack에 연결한다. 두 프로세스를 동시에 실행하지 않는다.
+Socket Mode 앱과 워크스페이스는 `transport.py`의 `APP`, `TEAM`으로 제한한다. `SLACK_BOT_TOKEN`과 `connections:write` 범위의 `SLACK_APP_TOKEN`을 사용한다.
 
-봇 DM에 plan, focus, demo, delay, tight, solo, late, check 2 4, status, reset 중 하나를 보내거나 /cogshield plan을 쓴다. check는 합성 회의 종료 시점의 집중도와 피로도를 각각 1~5로 입력한다. 모델 모드에서는 이 숫자가 외부 모델로 전달되므로 시연용 값만 쓴다. focus와 거절한 상황의 반복은 DM을 보내지 않는다. 적용·거절·오늘 끄기·취소는 DM에서 조작한다. 상태는 사용자별 session.sqlite3에 저장한다. reset은 해당 사용자의 시연 계획을 초기화한다.
+- **자연어 DM (`natural.py`, `--deep` 모드)**: 연결된 사용자의 Slack 1:1 DM에서 자연어로 업무 추가/완료, 집중·피로 보고, 거절 이유, 선호 변경, 개인 메모 추가(`기억해 줘`), 오늘 끄기, 기억 조회, 위키 정리, 계획 요청을 처리한다.
+  - 예: `"오후 4시까지 논문 수정 45분 추가해 줘"`, `"회의 직후라 쉬고 싶었어"`, `"화요일 랩미팅 뒤엔 행정만 하고 싶어 기억해 줘"`, `"내 기억 보여줘"`, `"오늘 기록 정리해 줘"`
+- **직접 명령어 (DM 또는 `/cogshield ...`)**:
+  - 개인 계획: `onboard`, `pause 번호 메모`, `why`, `task 60 16:00 high 논문 수정`, `tasks`, `done 1`, `calendar`, `check 2 4`, `prefer 09:30 guided`, `note 내용`, `notes`, `note clear`, `wiki` / `memory`, `dream`, `nudge on|off`, `quiet`, `status`, `bookings`, `reset`, `forget confirm`
+  - 합성 시연: `plan`, `focus`, `demo`, `delay`, `tight`, `solo`, `late`
+- **통제**: 집중 중(`focus` 또는 최근 고집중·저피로 보고)과 거절한 동일 상황의 반복은 DM을 보내지 않는다. 내부 계획 적용·거절·오늘 끄기·취소 및 Google 일정 등록/취소는 모두 Slack 버튼 승인으로만 실행한다. 상태는 사용자별 `session.sqlite3`와 `private/<uid-hash>/wiki/`에 저장되며 `forget confirm`으로 즉시 초기화할 수 있다.
 
 ## 4. heart3 설치 준비
 
-heart3에서는 사용자 서비스의 `EnvironmentFile`이 프로젝트의 `.env`를 가리키므로 `activate.py`도 같은 파일을 사용한다. 권한은 600으로 유지하고 Git에 추가하지 않는다. 아래 경로는 신규 설치의 기본값이다.
+heart3에서는 사용자 서비스의 `EnvironmentFile`이 프로젝트의 `.env`를 가리키므로 `activate.py`도 같은 파일을 사용한다. 권한은 600으로 유지하고 Git에 추가하지 않는다.
 
-첫 실행은 프로젝트 폴더의 대화형 터미널에서 `bash deploy.sh && .venv/bin/python activate.py`로 진행한다. 기존 설정이 없으면 모델명과 키를 입력한다. 키는 화면에 표시되지 않는다. Slack 워크스페이스와 소켓 앱 ID 검증 후 합성 회의 사례 하나를 실제 모델로 실행한다. 도구 호출에 따라 복수의 유료 API 요청이 발생할 수 있다. 최초 입력한 키는 검증 전에 ~/.config/cogshield/bot.env에 권한 600으로 저장한다. 검증 실패 후에는 .venv/bin/python activate.py로 재시도한다. 잘못 입력한 키는 해당 파일에서 값을 비운 뒤 다시 실행한다. 검증 성공 후에만 사용자 서비스를 시작한다. 이미 실행 중인 서비스는 교체하지 않는다. 로그인 세션을 넘어 상시 실행하는 설정은 자동 변경하지 않는다.
-
-Slack에서 `/cogshield demo` 입력 후 제안 DM과 거절 버튼의 결과를 확인한다. 인증값을 공유하지 않는다. 시작 성공은 실제 DM 전달과 별개다. 기존 인증 설정을 직접 관리한다면 아래 수동 절차를 사용한다.
-
-Linux, Python 3.11+, venv, 사용자 systemd와 외부 API 통신이 필요하다. 공백 없는 프로젝트 경로에서 실행한다.
+첫 실행은 프로젝트 폴더의 대화형 터미널에서 `bash deploy.sh && .venv/bin/python activate.py`로 진행한다. 기존 설정이 없으면 모델명과 키를 입력한다. Slack 워크스페이스와 소켓 앱 ID 검증 후 합성 사례를 실제 모델로 검증한 뒤 사용자 서비스를 시작한다.
 
 ```bash
 bash deploy.sh
-```
-
-서버 계정 전용 ~/.config/cogshield/bot.env에 위 네 변수를 설정한다. 스크립트는 기존 인증 파일과 서비스 설정을 덮어쓰지 않는다. 실제 계정에서 Deep Agents 재생이 성공한 뒤 아래 명령으로 실행한다.
-
-```bash
 systemctl --user daemon-reload
 systemctl --user start cogshield
 systemctl --user status cogshield
-# 종료
-systemctl --user stop cogshield
 ```
-
-세션 종료 후 상시 운영은 서버 정책을 확인한다. 공유 저장소에 토큰, 개인 로그, 실제 사용자 자료를 올리지 않는다.
 
 ## 5. 구현 경계
 
-현재는 합성 이벤트 재생으로 동작한다. 실제 캘린더 연동, 자동 시각 트리거, 일상 패턴 수집, 선호 학습은 미구현이다. 합성 업무 3개에 맞춘 전수 탐색이며 큰 업무 목록에는 적합하지 않다. 아침과 오후 이벤트는 각각 독립적인 일정 스냅샷이다. 승인한 계획은 모의 계획에만 반영된다. 서버와 Slack 인증, 실제 모델 실행 검증은 별도다. 단위 테스트는 오프라인 전용이다.
+- **스케줄러 (`engine.py`)**: 3개 이하 합성 시연은 전수 탐색, 4개 이상 개인 업무는 빔 서치(Beam Search)로 마감·시간 겹침 0건을 보장한다.
+- **Google Calendar (`gcal.py`)**: 기본은 FreeBusy 읽기 전용이며, `COG_CALENDAR_WRITE=1` 설정 시 일정 유형을 로컬 분류(`meeting`/`meal`/`exercise`/`research`)하고 버튼 승인을 거쳐 비공개 블록 등록 및 `etag`(`If-Match`) 기반 안전 삭제를 지원한다. 일정 제목·참석자 원문은 외부 모델로 전달하지 않는다.
+- **개인화/자연어 경계**: 개인 업무명과 자연어 DM은 `natural.py`와 격리된 `/wiki/tasks.md`를 통해 모델로 전달된다. `forget confirm`은 로컬 DB와 Self-Wiki를 삭제하며, 이미 Google Calendar에 등록된 일정은 `bookings`에서 별도로 취소한다.
+- **검증 및 정량 벤치마크**: 단위 테스트(`test_cog.py`, `test_gcal.py`, `test_activate.py`, `test_personal.py`, `test_memory.py`, `test_onboard.py`, `test_care.py`, `test_v3_core.py`) 57건, 24개 사전 라벨 개입 평가·7축 개인화 A/B·4대 문헌 메커니즘 Ablation Study(`python -X utf8 eval_bench.py` → `examples/eval_report.json`), 그리고 실제 LLM 11단계 엔드투엔드 기록(`python -X utf8 evidence.py` → `examples/execution.json`)으로 재현한다.
 
-[PRD](CogShield_PRD_v2.md) · [Deep Agents](https://docs.langchain.com/oss/python/deepagents/overview) · [Slack Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/)
+[Philosophy & Research](docs/RESEARCH_FOUNDATION.md) · [Context](CONTEXT.md) · [PRD](CogShield_PRD_v2.md) · [Deep Agents](https://docs.langchain.com/oss/python/deepagents/overview) · [Slack Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/)
 
 ## 6. Google Calendar 연결
 
-Slack DM에서 `calendar` 또는 `/cogshield calendar`를 사용한다. 한국 시간 18시 전에는 오늘 남은 시간, 이후에는 내일을 계획한다. Google FreeBusy API에서 바쁜 시간만 가져오며 해당 시간대는 모델에도 전달된다. 일정 제목과 참석자는 조회하지 않는다. 업무와 집중 패턴은 합성 데이터다. 승인은 내부 계획만 변경하며 Google 일정 쓰기와 자동 알림은 지원하지 않는다. `plan`은 기존 합성 시연이다.
-
-1. Google Cloud 프로젝트에서 Calendar API를 활성화하고 프로젝트 역할 없이 서비스 계정을 만든다. 테스트 캘린더의 공유 설정에서 해당 서비스 계정 이메일에 한가함/바쁨 조회 권한만 부여한다.
-2. 저장소에서 `mkdir -p -m 700 private` 실행 후 서비스 계정 키를 `private/google.json`에 보관한다. `private/calendar.json`에 아래 형식으로 Slack 멤버 ID와 캘린더 ID를 지정한다. 개인 기본 캘린더는 계정 이메일을 쓴다. 서비스 계정의 기본 캘린더를 뜻하는 primary는 사용하지 않는다.
-3. `chmod 600 private/google.json private/calendar.json`으로 제한한다. 두 파일은 Git에서 제외된다. 사용자 서비스의 별도 systemd 설정에 `[Service]` 아래 `Environment=COG_ALLOWED_CALENDAR=example@gmail.com`을 실제 테스트 계정으로 지정하고 daemon-reload 후 서비스를 재시작한다. 허용 ID가 없거나 JSON의 ID와 다르면 Google 인증 전에 중단한다. 권한이나 조회 오류가 있으면 시연 일정으로 대체하지 않고 DM으로 실패를 알린다.
+1. Google Cloud 프로젝트에서 Calendar API를 활성화하고 서비스 계정을 만든 뒤 테스트 캘린더에 공유 권한을 부여한다.
+2. 저장소에서 `mkdir -p -m 700 private` 실행 후 서비스 계정 키를 `private/google.json`에 보관하고 `private/calendar.json`에 Slack 멤버 ID와 캘린더 ID를 지정한다.
+3. `chmod 600 private/google.json private/calendar.json`으로 제한하고 systemd 설정에 `Environment=COG_ALLOWED_CALENDAR=example@gmail.com`을 지정한다(쓰기 버튼 활성화 시 `COG_CALENDAR_WRITE=1` 추가).
 
 ```json
 {"slack_user_id":"U0123456789","calendar_id":"example@gmail.com"}

@@ -40,6 +40,29 @@ def sample(kind="plan",profile="guided",late=False):
 def conflicts(a,b):
     return a[0]<b[1] and b[0]<a[1]
 
+def assignments(domains,tasks):
+    if len(tasks)<=3 and tasks and not tasks[0][0].startswith("T"):
+        yield from product(*domains)
+        return
+    # Keep a bounded set of feasible prefixes rather than enumerating every start-time tuple.
+    beam=[((),0,(0,)*6)]
+    for choices,task in zip(domains,tasks):
+        next_states={}
+        masks=[(((1<<((x[1]-x[0])//5))-1)<<(x[0]//5),x) if x else (0,None) for x in choices]
+        for prefix,used,score in beam:
+            for mask,x in masks:
+                if mask & used:
+                    continue
+                delta=(0,0,*x[3:],x[0]) if x else (1,task[1]*(1+task[3]),0,0,0,0)
+                value=tuple(a+b for a,b in zip(score,delta))
+                key=mask|used
+                if key not in next_states or value<next_states[key][2]:
+                    next_states[key]=(prefix+(x,),key,value)
+        beam=sorted(next_states.values(),key=lambda x:x[2])[:48]
+    for assignment,_,_ in beam:
+        yield assignment
+
+
 def options(s):
     now=s["now"]
     report=s["report"]
@@ -48,6 +71,8 @@ def options(s):
     fixed=s["fixed"]+([s["meeting"]] if s["meeting"] else [])
     earliest=s.get("earliest",now)
     pause=[earliest,earliest+15] if tired and earliest+15<=1080 else [660,675] if now<540 else None
+    if s.get("recovery") and earliest+15<=1080:
+        pause=[earliest,earliest+15]
     if pause and any(conflicts(pause,b) for b in fixed):
         pause=None
     proposals=[]
@@ -67,11 +92,16 @@ def options(s):
                     if fresh and x<report[2]+60:
                         f,b=report[:2]
                     cost+=(5-f+b-1) if hard else max(0,f-3)
+                if s.get("priority")==name:
+                    cost+=10*(t-earliest)
+                buf=s.get("pressure_buffer",0)
+                if buf and t+length>due-buf:
+                    cost+=(t+length-(due-buf))*4
                 old=s["original"].get(name,t)
                 choices.append((t,t+length,name,cost,int(t!=old),abs(t-old)))
             domains.append(choices+[None])
         best=None
-        for assignment in product(*domains):
+        for assignment in assignments(domains,s["tasks"]):
             chosen=[x for x in assignment if x]
             if any(conflicts(a,b) for i,a in enumerate(chosen) for b in chosen[i+1:]):
                 continue
@@ -99,6 +129,9 @@ def decide(s,deep=False):
           "profile":{"support":s["profile"],"report":s["report"],"preferred":s["preferred"]},
           "tasks":s["tasks"],"candidates":candidates}
     calls=[]
+    if deep and s.get("wiki"):
+        from reasoning import choose
+        return choose(s,candidates,data)
     if deep:
         from deepagents import create_deep_agent
         def read_routine()->str:

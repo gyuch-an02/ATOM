@@ -2,6 +2,8 @@
 import getpass
 import json
 import os
+import care
+import onboard
 import personal
 from datetime import datetime
 from engine import clock, conflicts, sample
@@ -30,12 +32,23 @@ def reply_for(user, r, deep):
     personal_plan=r.get("personal")
     buttons={"PROPOSE":[("accept","내부 계획 적용" if personal_plan else "모의 적용"),("reject","거절"),("mute","오늘 끄기")],
              "APPLIED":[("undo","내부 적용 취소")]}.get(r["decision"],[])
+    if r.get("onboard_prompt"):
+        buttons=[("onboard_open","1분 성향 온보딩 열기")]
+    elif r.get("adapt"):
+        pref_label=clock(r["adapt"]["preferred"])
+        buttons=[("adapt_apply",f"관찰 리듬 {pref_label} 적용"),("adapt_keep","기존 설정 유지")]
     label="CogShield"
     if r["decision"]=="PROPOSE":
         label+=" · "+("Deep Agents" if deep else "규칙 재생")+" · 10분 내 선택"
-    message=card(label+"\n"+r["text"],r.get("key"),buttons)
+    text=label+"\n"+r["text"]
+    btn_value=r.get("key") or (str(r["adapt"]["preferred"]) if r.get("adapt") else ("open" if r.get("onboard_prompt") else None))
+    message=card(text[:2800],btn_value,buttons)
+    for offset in range(2800,min(len(text),28000),2800):
+        message["blocks"].insert(offset//2800,card(text[offset:offset+2800])["blocks"][0])
     if live and live["until"]>time.time() and os.getenv("COG_CALENDAR_WRITE")=="1":
         for a,b,name in live["blocks"]:
+            if len(message["blocks"])>=50:
+                break
             if name in live["labels"] and name in r["bookable"]:
                 action=f"Google 등록 · {clock(a)} {live['labels'][name][:35]}"
                 message["blocks"].extend(card("",live["code"]+":"+name,[("book",action)])["blocks"][1:])
@@ -47,31 +60,56 @@ def reply_for(user, r, deep):
 
 def scheduled(db):
     now=datetime.now(KST)
-    if now.weekday()>=5 or not 510<=now.hour*60+now.minute<1080:
-        return
     if not (PRIVATE/"calendar.json").is_file():
         return
     config=json.loads((PRIVATE/"calendar.json").read_text())
     uid=config["slack_user_id"]
     state=personal.load(db,uid)
+    if now.hour==23 and state.get("dream_day")!=now.date().isoformat() and (state.get("counter") or state.get("observations") or state.get("nudge")):
+        act(db,uid,"night-"+now.date().isoformat(),"night",deep=True)
+        return
+    if now.weekday()>=5 or not 510<=now.hour*60+now.minute<1080:
+        return
     if not state.get("nudge"):
         return
     record=db.execute("SELECT muted, expires, pending FROM plans WHERE uid=?",(uid,)).fetchone()
     if record and (record[0]>now.timestamp() or record[1]>now.timestamp() and record[2]):
         return
     active=state.get("active") or {}
-    if active.get("day")!=now.date().isoformat() and (now.hour,now.minute)>=(9,30):
+    if active.get("day")!=now.date().isoformat() and (now.hour,now.minute)>=(9,30) and not any(v[3] for v in state.get("tasks",{}).values()):
         return
-    if state.get("last_alert",0)>now.timestamp()-1800 or (state.get("alert_day")==now.date().isoformat() and state.get("alerts",0)>=2):
+    if state.get("last_alert",0)>now.timestamp()-1800 or (state.get("alert_day")==now.date().isoformat() and state.get("alerts",0)>=care.effective_alert_limit(state)):
         return
     s=calendar_plan(uid)
-    event=personal.trigger(state,now,s["fixed"])
-    if not event:
+    conflict_ev=personal.detect_conflict(state,now,s["fixed"])
+    gated=care.gate(state,now,s["fixed"],conflict_ev)
+    if gated["action"]=="DEFER":
+        act(db,uid,"defer-"+gated["event"],"defer",context={"reason":gated["reason"],"deferred":state.get("deferred")})
         return
+    if gated["action"]=="WAIT":
+        return
+    if gated["action"]=="RELEASE":
+        personal.save(db,uid,state)
+        db.commit()
+        event=gated["event"]
+    else:
+        event=personal.trigger(state,now,s["fixed"],s.get("events",[]))
+    if not event:
+        pulse=care.periodic_pulse(state,now,s["fixed"],s.get("events",[]))
+        if not pulse:
+            return
+        peid,pmsg,pmeta=pulse
+        eid="auto-"+peid
+        if db.execute("SELECT 1 FROM traces WHERE uid=? AND eid=?",(uid,eid)).fetchone():
+            return
+        result=act(db,uid,eid,"pulse",context={"text":pmsg,"meta":pmeta})
+        return reply_for(uid,result,True)
     eid="auto-"+event
     if db.execute("SELECT 1 FROM traces WHERE uid=? AND eid=?",(uid,eid)).fetchone():
         return
     personal.personalize(s,state)
+    if event.startswith("recovery-"):
+        s["transition"]=True
     if event.startswith("conflict-"):
         s["conflict"]=True
         # A past block without a collision is neither new work nor proof of completion.
@@ -106,21 +144,63 @@ def handle(db,env):
         user,cmd,eid=e["user"],e.get("text",""),p["event_id"]
     elif kind=="interactive" and p.get("type")=="block_actions":
         a=p["actions"][0]
-        if a.get("action_id") not in ("cs_accept","cs_reject","cs_undo","cs_mute","cs_book","cs_unbook"):
+        if a.get("action_id")=="cs_onboard_open":
+            user=p["user"]["id"]
+            try:
+                linked=json.loads((PRIVATE/"calendar.json").read_text())["slack_user_id"]==user
+            except FileNotFoundError:
+                linked=False
+            if not linked:
+                return dict(channel=user,**card("연결된 사용자 전용 기능입니다."))
+            return {"_modal":onboard.modal_view(personal.load(db,user)),"trigger_id":p["trigger_id"]}
+        if a.get("action_id") not in ("cs_accept","cs_reject","cs_undo","cs_mute","cs_book","cs_unbook","cs_adapt_apply","cs_adapt_keep"):
             return
         user,cmd,eid,token=p["user"]["id"],a["action_id"][3:],p["trigger_id"],a["value"]
+    elif kind=="interactive" and p.get("type")=="view_submission":
+        view=p.get("view",{})
+        if view.get("callback_id")!="cs_onboard_submit":
+            return
+        user=p["user"]["id"]
+        try:
+            linked=json.loads((PRIVATE/"calendar.json").read_text())["slack_user_id"]==user
+        except FileNotFoundError:
+            linked=False
+        if not linked:
+            return dict(channel=user,**card("연결된 사용자 전용 기능입니다."))
+        data=onboard.parse_submission(view.get("state",{}).get("values",{}))
+        eid="modal-"+(env.get("envelope_id") or view.get("id") or str(int(time.time()*1000)))
+        deep=os.getenv("COG_MODE")=="deep"
+        return reply_for(user,act(db,user,eid,"onboard_save","",deep,data,data.get("note","")),deep)
     else:
         return
     raw=cmd.strip()
     cmd=raw.lower()
     op=cmd.split()[0] if cmd else ""
-    if not token and cmd in ("accept","reject","undo","mute","book","unbook"):
+    if not token and cmd in ("accept","reject","undo","mute","book","unbook","adapt_apply","adapt_keep"):
         return
-    if op in ("task","tasks","done","prefer","check","nudge","quiet","forget","bookings","calendar"):
+    deep=os.getenv("COG_MODE")=="deep"
+    original=raw
+    personal_ops="task tasks done prefer check nudge quiet forget bookings calendar reason feeling dream memory wiki note notes onboard pause why".split()
+    known=personal_ops+"plan demo delay tight late solo help reset accept reject undo mute book unbook focus status adapt_apply adapt_keep".split()
+    natural=kind=="events_api" and deep and raw and op not in known
+    if op in personal_ops or natural:
         try:
             linked=json.loads((PRIVATE/"calendar.json").read_text())["slack_user_id"]==user
         except FileNotFoundError:
             linked=False
+        if natural and linked:
+            from natural import interpret
+            if len(raw)>600:
+                return dict(channel=user,**card("600자 이내로 한 가지 요청을 적어 주세요."))
+            try:
+                raw,hint=interpret(raw,personal.load(db,user))
+            except Exception as exc:
+                print("Intent failed:",type(exc).__name__)
+                return dict(channel=user,**card("문장을 해석하지 못했습니다. help로 예시를 확인해 주세요."))
+            if hint:
+                return dict(channel=user,**card(hint))
+            cmd=raw.lower()
+            op=cmd.split()[0]
         if op=="calendar":
             try:
                 context=calendar_plan(user)
@@ -134,11 +214,25 @@ def handle(db,env):
                     return dict(channel=user,**card("미등록 업무가 없습니다. 예) task 60 16:00 high 논문 수정"))
             cmd="plan"
         elif linked:
-            if op=="forget":
+            if op=="onboard":
+                if kind=="slash_commands" and p.get("trigger_id"):
+                    return {"_modal":onboard.modal_view(personal.load(db,user)),"trigger_id":p["trigger_id"]}
+                cmd="onboard"
+            elif op=="onboard_data":
+                try:
+                    context=json.loads(raw.partition(" ")[2])
+                except json.JSONDecodeError:
+                    cmd="onboard"
+                else:
+                    cmd="onboard_save"
+            elif op=="forget":
                 if cmd!="forget confirm":
                     return dict(channel=user,**card("개인 기록과 설정을 지우려면 forget confirm을 입력하세요. 먼저 bookings를 확인하세요. Google 일정은 남습니다."))
                 cmd="forget"
-            elif cmd not in ("quiet","bookings"):
+            elif op=="reason":
+                sig=raw.partition(" ")[2].strip().lower()
+                cmd,context="reason",(sig if sig in ("break","autonomy","early","other") else "other")
+            elif cmd not in ("quiet","bookings","memory","wiki","dream","feeling","status","why","help"):
                 cmd,context="settings",raw
         elif op=="check":
             fields=cmd.split()
@@ -150,13 +244,12 @@ def handle(db,env):
                 cmd="help"
         else:
             return dict(channel=user,**card("연결된 사용자 전용 기능입니다."))
-    if cmd not in "plan focus demo delay tight late solo check status reset accept reject undo mute settings quiet forget book unbook bookings".split():
+    if cmd not in "plan focus demo delay tight late solo check status reset accept reject undo mute settings quiet forget book unbook bookings memory wiki dream reason feeling onboard onboard_save adapt_apply adapt_keep why".split():
         cmd="help"
     if op=="settings":
         cmd="help"
-    deep=os.getenv("COG_MODE")=="deep"
     try:
-        result=act(db,user,eid,cmd,token,deep,context)
+        result=act(db,user,eid,cmd,token,deep,context,original if cmd in ("settings","reason","feeling","onboard_save") else "")
     except Exception as exc:
         if cmd not in ("book","unbook","accept"):
             raise
@@ -206,8 +299,12 @@ def main():
         try:
             reply=scheduled(db) if env is None else handle(db,env)
             if reply:
-                api("chat.postMessage",bot,**reply,mrkdwn=False,unfurl_links=False,unfurl_media=False)
-                print("Slack DM delivered",os.environ["COG_MODE"])
+                if "_modal" in reply:
+                    api("views.open",bot,trigger_id=reply["trigger_id"],view=reply["_modal"])
+                    print("Slack modal opened",os.environ["COG_MODE"])
+                else:
+                    api("chat.postMessage",bot,**reply,mrkdwn=False,unfurl_links=False,unfurl_media=False)
+                    print("Slack DM delivered",os.environ["COG_MODE"])
         except Exception as ex:
             print("Dispatch error:",type(ex).__name__)
         finally:

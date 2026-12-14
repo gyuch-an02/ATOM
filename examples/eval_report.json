@@ -1,0 +1,317 @@
+{
+  "interventions": {
+    "total_cases": 24,
+    "cogshield": {
+      "tp": 12,
+      "fp": 0,
+      "fn": 0,
+      "tn": 12,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "naive_baseline": {
+      "tp": 12,
+      "fp": 12,
+      "fn": 0,
+      "tn": 0,
+      "precision": 0.5,
+      "recall": 1.0
+    },
+    "unnecessary_dm_reduction": 1.0,
+    "cases": [
+      {
+        "case": "morning_plan",
+        "expected_notify": true,
+        "cogshield_notify": true,
+        "naive_notify": true,
+        "decision": "PROPOSE",
+        "theory": "implementation_intention",
+        "correct": true
+      },
+      {
+        "case": "meeting_overrun_plus_fatigue",
+        "expected_notify": true,
+        "cogshield_notify": true,
+        "naive_notify": true,
+        "decision": "PROPOSE",
+        "theory": "attention_restoration",
+        "correct": true
+      },
+      {
+        "case": "meeting_overrun_conflict_only",
+        "expected_notify": true,
+        "cogshield_notify": true,
+        "naive_notify": true,
+        "decision": "PROPOSE",
+        "theory": "implementation_intention",
+        "correct": true
+      },
+      {
+        "case": "tight_deadline_with_alternatives",
+        "expected_notify": true,
+        "cogshield_notify": true,
+        "naive_notify": true,
+        "decision": "PROPOSE",
+        "theory": "demand_control_buffer",
+        "correct": true
+      },
+      {
+        "case": "active_plan_calendar_conflict",
+        "expected_notify": true,
+        "cogshield_notify": true,
+        "naive_notify": true,
+        "decision": "conflict-2026-12-15-T1-600",
+        "theory": "demand_control_buffer",
+        "correct": true
+      },
+      {
+        "case": "learned_post_meeting_recovery",
+        "expected_notify": true,
+        "cogshield_notify": true,
+        "naive_notify": true,
+        "decision": "recovery-2026-12-15-840",
+        "theory": "attention_restoration",
+        "correct": true
+      },
+      {
+        "case": "immediate_recovery_trait_day1",
+        "expected_notify": true,
+        "cogshield_notify": true,
+        "naive_notify": true,
+        "decision": "recovery-2026-12-15-840",
+        "theory": "attention_restoration",
+        "correct": true
+      },
+      {
+        "case": "qualitative_fatigue_care",
+        "expected_notify": true,
+        "cogshield_notify": true,
+        "naive_notify": true,
+        "decision": "ASK",
+        "theory": "attention_restoration",
+        "correct": true
+      },
+      {
+        "case": "morning_care_pulse_after_high_fatigue",
+        "expected_notify": true,
+        "cogshield_notify": true,
+        "naive_notify": true,
+        "decision": "pulse-care-2026-12-15",
+        "theory": "attention_restoration",
+        "correct": true
+      },
+      {
+        "case": "midday_gentle_pulse_after_long_meeting",
+        "expected_notify": true,
+        "cogshield_notify": true,
+        "naive_notify": true,
+        "decision": "pulse-midday-2026-12-15-840",
+        "theory": "attention_restoration",
+        "correct": true
+      },
+      {
+        "case": "weekly_adaptive_trait_pulse",
+        "expected_notify": true,
+        "cogshield_notify": true,
+        "naive_notify": true,
+        "decision": "pulse-trait-2026-12-15",
+        "theory": "autonomy_support",
+        "correct": true
+      },
+      {
+        "case": "high_fatigue_checkin_replan",
+        "expected_notify": true,
+        "cogshield_notify": true,
+        "naive_notify": true,
+        "decision": "PROPOSE",
+        "theory": "implementation_intention",
+        "correct": true
+      },
+      {
+        "case": "deep_focus_silence",
+        "expected_notify": false,
+        "cogshield_notify": false,
+        "naive_notify": true,
+        "decision": "KEEP",
+        "theory": "flow_protection",
+        "correct": true
+      },
+      {
+        "case": "duplicate_event_suppressed",
+        "expected_notify": false,
+        "cogshield_notify": false,
+        "naive_notify": true,
+        "decision": "DUPLICATE",
+        "theory": "guard",
+        "correct": true
+      },
+      {
+        "case": "rejected_same_scenario_hold",
+        "expected_notify": false,
+        "cogshield_notify": false,
+        "naive_notify": true,
+        "decision": "HOLD",
+        "theory": "autonomy_support",
+        "correct": true
+      },
+      {
+        "case": "muted_day_hold",
+        "expected_notify": false,
+        "cogshield_notify": false,
+        "naive_notify": true,
+        "decision": "HOLD",
+        "theory": "autonomy_support",
+        "correct": true
+      },
+      {
+        "case": "weekend_auto_suppressed",
+        "expected_notify": false,
+        "cogshield_notify": false,
+        "naive_notify": true,
+        "decision": "SILENT",
+        "theory": "autonomy_support",
+        "correct": true
+      },
+      {
+        "case": "during_meeting_suppressed",
+        "expected_notify": false,
+        "cogshield_notify": false,
+        "naive_notify": true,
+        "decision": "SILENT",
+        "theory": "flow_protection",
+        "correct": true
+      },
+      {
+        "case": "during_focus_block_suppressed",
+        "expected_notify": false,
+        "cogshield_notify": false,
+        "naive_notify": true,
+        "decision": "SILENT",
+        "theory": "flow_protection",
+        "correct": true
+      },
+      {
+        "case": "recent_flow_report_suppressed",
+        "expected_notify": false,
+        "cogshield_notify": false,
+        "naive_notify": true,
+        "decision": "SILENT",
+        "theory": "flow_protection",
+        "correct": true
+      },
+      {
+        "case": "high_autonomy_recovery_suppressed",
+        "expected_notify": false,
+        "cogshield_notify": false,
+        "naive_notify": true,
+        "decision": "SILENT",
+        "theory": "autonomy_support",
+        "correct": true
+      },
+      {
+        "case": "high_autonomy_care_pulse_suppressed",
+        "expected_notify": false,
+        "cogshield_notify": false,
+        "naive_notify": true,
+        "decision": "SILENT",
+        "theory": "autonomy_support",
+        "correct": true
+      },
+      {
+        "case": "identical_active_plan_keep",
+        "expected_notify": false,
+        "cogshield_notify": false,
+        "naive_notify": true,
+        "decision": "DUPLICATE",
+        "theory": "flow_protection",
+        "correct": true
+      },
+      {
+        "case": "wrong_user_approval_blocked",
+        "expected_notify": false,
+        "cogshield_notify": false,
+        "naive_notify": true,
+        "decision": "STALE",
+        "theory": "control",
+        "correct": true
+      }
+    ]
+  },
+  "personalization_ab": [
+    {
+      "axis": "chronotype (14d routine)",
+      "A": "morning -> 14:30",
+      "B": "afternoon -> 16:00",
+      "changed": true
+    },
+    {
+      "axis": "pressure_buffer",
+      "A": "low(0m) -> 15:00",
+      "B": "high(30m) -> 14:30",
+      "changed": true
+    },
+    {
+      "axis": "initiation (first 5-min step)",
+      "A": "high -> first_step=True",
+      "B": "low -> first_step=False",
+      "changed": true
+    },
+    {
+      "axis": "autonomy (daily alert cap)",
+      "A": "low -> 2/day",
+      "B": "high -> 1/day",
+      "changed": true
+    },
+    {
+      "axis": "recovery_style (post-meeting)",
+      "A": "natural_break -> 14:00",
+      "B": "immediate -> 14:15",
+      "changed": true
+    },
+    {
+      "axis": "adaptive_persona (2d afternoon -> dream)",
+      "A": "day1 -> 09:30",
+      "B": "after dream -> 15:30",
+      "changed": true
+    },
+    {
+      "axis": "planning_fallacy_calibration",
+      "A": "raw -> 60m",
+      "B": "calibrated -> 75m",
+      "changed": true
+    }
+  ],
+  "ablation": {
+    "H1_breakpoint_deferral": {
+      "scenarios": 5,
+      "immediate_notify": {
+        "flow_intrusions": 5,
+        "critical_delivered": 5
+      },
+      "hard_drop_no_queue": {
+        "flow_intrusions": 0,
+        "critical_delivered": 0
+      },
+      "cogshield_defer_to_breakpoint": {
+        "flow_intrusions": 0,
+        "critical_delivered": 5
+      }
+    },
+    "H2_reactance_backoff": {
+      "without_backoff_optional_intrusions": 4,
+      "cogshield_with_backoff_optional_intrusions": 0
+    },
+    "H3_planning_fallacy_calibration": {
+      "scenarios": 5,
+      "without_calibration_cascade_overruns": 1,
+      "cogshield_calibrated_cascade_overruns": 0
+    },
+    "H4_adaptive_persona": {
+      "static_onboarding_aligned": false,
+      "silent_overwrite_prevented": true,
+      "drift_detected_and_suggested": true,
+      "aligned_after_user_approval": true
+    }
+  }
+}
