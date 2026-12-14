@@ -21,7 +21,7 @@ python -X utf8 workflow.py --deep
 python transport.py --deep
 ```
 
-COG_MODEL은 openai: 뒤에 사용 가능한 도구 호출 모델명을 지정한다. OPENAI_API_KEY는 환경변수로 설정한다. 실제 모델은 유료 API 요청을 보낼 수 있다. --deep 실행 시 read_routine, read_calendar, read_profile, read_tasks, compare_plans를 모두 호출해야 한다. 모델은 후보 ID와 근거, 첫 행동을 선택한다. 도구 누락, 잘못된 JSON 또는 허용되지 않은 후보는 오류 처리한다. 모델 오류 시 규칙 모드로 전환하지 않는다. 저장된 calls는 도구 이름 목록이며 전체 LangSmith trace와 다르다.
+COG_MODEL은 anthropic:claude-sonnet-5-5, google_genai:gemini-3.5-flash-lite 또는 openai:모델명 중 하나다. 해당 공급자 키 하나만 ANTHROPIC_API_KEY, GOOGLE_API_KEY 또는 OPENAI_API_KEY에 설정한다. 실제 모델은 유료 API 요청을 보낼 수 있다. --deep 실행 시 read_routine, read_calendar, read_profile, read_tasks, compare_plans를 모두 호출해야 한다. 모델은 후보 ID와 근거, 첫 행동을 선택한다. 도구 누락, 잘못된 JSON 또는 허용되지 않은 후보는 오류 처리한다. 모델 오류 시 규칙 모드로 전환하지 않는다. 저장된 calls는 도구 이름 목록이며 전체 LangSmith trace와 다르다.
 
 ## 3. Slack
 
@@ -30,6 +30,10 @@ Socket Mode 앱과 워크스페이스는 transport.py의 APP, TEAM으로 제한�
 봇 DM에 plan, focus, demo, delay, tight, solo, late, check 2 4, status, reset 중 하나를 보내거나 /cogshield plan을 쓴다. check는 합성 회의 종료 시점의 집중도와 피로도를 각각 1~5로 입력한다. 모델 모드에서는 이 숫자가 외부 모델로 전달되므로 시연용 값만 쓴다. focus와 거절한 상황의 반복은 DM을 보내지 않는다. 적용·거절·오늘 끄기·취소는 DM에서 조작한다. 상태는 사용자별 session.sqlite3에 저장한다. reset은 해당 사용자의 시연 계획을 초기화한다.
 
 ## 4. heart3 설치 준비
+
+첫 실행은 프로젝트 폴더의 대화형 터미널에서 `bash deploy.sh && .venv/bin/python activate.py`로 진행한다. 기존 설정이 없으면 모델명과 키를 입력한다. 키는 화면에 표시되지 않는다. Slack 워크스페이스와 소켓 앱 ID 검증 후 합성 회의 사례 하나를 실제 모델로 실행한다. 도구 호출에 따라 복수의 유료 API 요청이 발생할 수 있다. 검증 성공 후 개인 설정 파일에 저장하고 사용자 서비스를 시작한다. 이미 실행 중인 서비스는 교체하지 않는다. 로그인 세션을 넘어 상시 실행하는 설정은 자동 변경하지 않는다.
+
+Slack에서 `/cogshield demo` 입력 후 제안 DM과 거절 버튼의 결과를 확인한다. 인증값을 공유하지 않는다. 시작 성공은 실제 DM 전달과 별개다. 기존 인증 설정을 직접 관리한다면 아래 수동 절차를 사용한다.
 
 Linux, Python 3.11+, venv, 사용자 systemd와 외부 API 통신이 필요하다. 공백 없는 프로젝트 경로에서 실행한다.
 
@@ -51,6 +55,6 @@ systemctl --user stop cogshield
 
 ## 5. 구현 경계
 
-현재는 합성 이벤트 재생으로 동작한다. 실제 캘린더 연동, 자동 시각 트리거, 일상 패턴 수집, 선호 학습은 미구현이다. 합성 업무 3개에 맞춘 전수 탐색이며 큰 업무 목록에는 적합하지 않다. 아침과 오후 이벤트는 각각 독립적인 일정 스냅샷이다. 승인한 계획은 모의 계획에만 반영된다. 서버와 Slack 인증, 실제 모델 실행 검증은 별도다. 14개 단위 테스트는 오프라인 전용이다.
+현재는 합성 이벤트 재생으로 동작한다. 실제 캘린더 연동, 자동 시각 트리거, 일상 패턴 수집, 선호 학습은 미구현이다. 합성 업무 3개에 맞춘 전수 탐색이며 큰 업무 목록에는 적합하지 않다. 아침과 오후 이벤트는 각각 독립적인 일정 스냅샷이다. 승인한 계획은 모의 계획에만 반영된다. 서버와 Slack 인증, 실제 모델 실행 검증은 별도다. 17개 단위 테스트는 오프라인 전용이다.
 
 [PRD](CogShield_PRD_v2.md) · [Deep Agents](https://docs.langchain.com/oss/python/deepagents/overview) · [Slack Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/)

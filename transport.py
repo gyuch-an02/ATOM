@@ -1,4 +1,4 @@
-"""CogShield Slack connectivity prototype. No model or calendar writes."""
+"""CogShield Slack transport. Only the internal demonstration plan is changed."""
 import getpass
 import json
 import os
@@ -107,7 +107,8 @@ def main():
         try:
             reply=handle(db,env)
             if reply:
-                api("chat.postMessage",bot,**reply)
+                    api("chat.postMessage",bot,**reply)
+                    print("Slack DM delivered",os.environ["COG_MODE"])
         except Exception as ex:
             print("Dispatch error:",type(ex).__name__,str(ex) if isinstance(ex,RuntimeError) else "")
         finally:
@@ -132,6 +133,7 @@ def main():
                 if env["type"]=="hello":
                     if env["connection_info"]["app_id"]!=APP:
                         raise RuntimeError("Wrong app")
+                    Path(__file__).with_name("socket.ready").write_text(str(os.getpid()))
                     print("Connected to CogShield. Try /cogshield plan")
                     continue
                 if env["type"]=="disconnect":
@@ -141,6 +143,7 @@ def main():
                 sock.send(json.dumps({"envelope_id":env["envelope_id"]}))
                 pool.submit(dispatch,env)
         finally:
+            Path(__file__).with_name("socket.ready").unlink(missing_ok=True)
             sock.close()
         time.sleep(2)
 

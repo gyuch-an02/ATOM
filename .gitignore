@@ -9,4 +9,5 @@ __pycache__/
 *.key
 *.mp4
 private/
+socket.ready
 deep-trace*.json

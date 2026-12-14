@@ -6,7 +6,7 @@ python3 -c 'import sys; assert sys.version_info >= (3,11), "Use Python 3.11+"'
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m unittest -v
-.venv/bin/python -c 'import deepagents,langchain_openai,websocket,requests'
+.venv/bin/python -c 'import deepagents,langchain_openai,langchain_anthropic,langchain_google_genai,websocket,requests'
 mkdir -p "$HOME/.config/cogshield" "$HOME/.config/systemd/user"
 if [[ ! -f "$HOME/.config/cogshield/bot.env" ]]; then
   printf '%s\n' 'COG_MODEL=' 'OPENAI_API_KEY=' 'SLACK_BOT_TOKEN=' 'SLACK_APP_TOKEN=' > "$HOME/.config/cogshield/bot.env"
