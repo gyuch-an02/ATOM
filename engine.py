@@ -45,7 +45,7 @@ def options(s):
     report=s["report"]
     fresh=report and 0<=now-report[2]<=60
     tired=bool(fresh and report[1]>=4)
-    fixed=[*s["fixed"],s["meeting"]]
+    fixed=s["fixed"]+([s["meeting"]] if s["meeting"] else [])
     pause=[now,now+15] if tired else [660,675] if now<540 else None
     if pause and any(conflicts(pause,b) for b in fixed):
         pause=None
@@ -79,7 +79,9 @@ def options(s):
             if best is None or score<best[0]:
                 best=(score,chosen,missing)
         score,chosen,missing=best
-        blocks=[list(x[:3]) for x in chosen]+[[*s["meeting"],"회의"]]
+        blocks=[list(x[:3]) for x in chosen]
+        if s["meeting"]:
+            blocks.append([*s["meeting"],"회의"])
         if rest:
             blocks.append([*rest,"휴식"])
         proposals.append(dict(id="rest" if rest else "work",blocks=sorted(blocks),missing=missing,score=score))

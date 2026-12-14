@@ -49,7 +49,8 @@ def act(db,uid,eid,cmd,token="",deep=False,context=None):
             s=context or sample("plan" if cmd=="late" else "demo" if cmd=="solo" else cmd,
                             "autonomous" if cmd=="solo" else "guided",cmd=="late")
             import hashlib
-            sig=time.strftime("%Y%m%d",time.gmtime(now+32400))+hashlib.sha256(json.dumps(s,sort_keys=True).encode()).hexdigest()
+            signature={k:v for k,v in s.items() if k!="now"} if "day" in s else s
+            sig=time.strftime("%Y%m%d",time.gmtime(now+32400))+hashlib.sha256(json.dumps(signature,sort_keys=True).encode()).hexdigest()
             row["inputs"]={k:s[k] for k in ("profile","now","report","meeting","tasks")}
             if muted>now or blocked==sig:
                 row.update(decision="HOLD",reason="이전에 거절했거나 오늘 제안을 껐습니다.")
@@ -61,6 +62,8 @@ def act(db,uid,eid,cmd,token="",deep=False,context=None):
                     row.update(result)
                     if result["decision"]=="PROPOSE":
                         text=render(result)
+                        if "day" in s:
+                            text=f"Google Calendar · {s['day']} KST · 바쁜 구간 {len(s['fixed'])}개 반영 · 모의 업무\n"+text
                         if active==text:
                             row.update(decision="KEEP",reason="이미 적용된 계획")
                         else:
@@ -72,7 +75,7 @@ def act(db,uid,eid,cmd,token="",deep=False,context=None):
                 except Exception as ex:
                     row.update(decision="ERROR",error=type(ex).__name__)
         else:
-            row.update(decision="HELP",notify=True,text="plan 아침 · focus 집중 보호(무응답) · demo 회의 연장+피로 · delay 연장만 · tight 마감 부족 · late 오후형 · solo 자율형 · check 2 4 집중/피로 · status 조회 · reset 시연 초기화")
+            row.update(decision="HELP",notify=True,text="calendar Google 일정 반영 · plan 아침 · focus 집중 보호(무응답) · demo 회의 연장+피로 · delay 연장만 · tight 마감 부족 · late 오후형 · solo 자율형 · check 2 4 집중/피로 · status 조회 · reset 시연 초기화")
         row["version_after"]=v
         db.execute("UPDATE plans SET active=?,prior=?,pending=?,nonce=?,expires=?,version=?,blocked=?,muted=?,scenario=? WHERE uid=?",
                    (active,prior,pending,key,expires,v,blocked,muted,scenario,uid))

@@ -21,6 +21,7 @@ def card(text, key=None, actions=()):
 import os
 from engine import sample
 from workflow import act, database
+from gcal import calendar_plan
 
 def handle(db,env):
     p=env.get("payload",{})
@@ -46,6 +47,13 @@ def handle(db,env):
     cmd=cmd.strip().lower()
     if not token and cmd in ("accept","reject","undo","mute"):
         return
+    if cmd=="calendar":
+        try:
+            context=calendar_plan(user)
+        except Exception as ex:
+            print("Calendar lookup failed:",type(ex).__name__)
+            return dict(channel=user,**card("Google Calendar를 조회할 수 없습니다. 계정 연결 및 공유 권한을 확인해 주세요."))
+        cmd="plan"
     if cmd.startswith("check"):
         fields=cmd.split()
         if len(fields)==3 and fields[0]=="check" and all(x in ("1","2","3","4","5") for x in fields[1:]):

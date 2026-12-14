@@ -60,3 +60,15 @@ systemctl --user stop cogshield
 현재는 합성 이벤트 재생으로 동작한다. 실제 캘린더 연동, 자동 시각 트리거, 일상 패턴 수집, 선호 학습은 미구현이다. 합성 업무 3개에 맞춘 전수 탐색이며 큰 업무 목록에는 적합하지 않다. 아침과 오후 이벤트는 각각 독립적인 일정 스냅샷이다. 승인한 계획은 모의 계획에만 반영된다. 서버와 Slack 인증, 실제 모델 실행 검증은 별도다. 단위 테스트는 오프라인 전용이다.
 
 [PRD](CogShield_PRD_v2.md) · [Deep Agents](https://docs.langchain.com/oss/python/deepagents/overview) · [Slack Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/)
+
+## 6. Google Calendar 연결
+
+Slack DM에서 `calendar` 또는 `/cogshield calendar`를 사용한다. 한국 시간 18시 전에는 오늘 남은 시간, 이후에는 내일을 계획한다. Google FreeBusy API에서 바쁜 시간만 가져오며 해당 시간대는 모델에도 전달된다. 일정 제목과 참석자는 조회하지 않는다. 업무와 집중 패턴은 합성 데이터다. 승인은 내부 계획만 변경하며 Google 일정 쓰기와 자동 알림은 지원하지 않는다. `plan`은 기존 합성 시연이다.
+
+1. Google Cloud 프로젝트에서 Calendar API를 활성화하고 프로젝트 역할 없이 서비스 계정을 만든다. 테스트 캘린더의 공유 설정에서 해당 서비스 계정 이메일에 한가함/바쁨 조회 권한만 부여한다.
+2. 저장소에서 `mkdir -p -m 700 private` 실행 후 서비스 계정 키를 `private/google.json`에 보관한다. `private/calendar.json`에 아래 형식으로 Slack 멤버 ID와 캘린더 ID를 지정한다. 개인 기본 캘린더는 계정 이메일을 쓴다. 서비스 계정의 기본 캘린더를 뜻하는 primary는 사용하지 않는다.
+3. `chmod 600 private/google.json private/calendar.json`으로 제한한다. 두 파일은 Git에서 제외된다. 설정은 매 요청마다 읽는다. 권한이나 조회 오류가 있으면 시연 일정으로 대체하지 않고 DM으로 실패를 알린다.
+
+```json
+{"slack_user_id":"U0123456789","calendar_id":"example@gmail.com"}
+```
