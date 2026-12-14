@@ -24,13 +24,13 @@ def config(path):
     values = {}
     if path.exists():
         if path.is_symlink() or path.stat().st_uid!=os.getuid() or path.stat().st_mode & 0o077:
-            raise RuntimeError("Expected an owner-only regular bot.env (chmod 600)")
+            raise RuntimeError("Expected an owner-only regular environment file (chmod 600)")
         for line in path.read_text().splitlines():
             if not line.strip() or line.startswith("#"):
                 continue
             k,eq,v=line.partition("=")
             if k not in NAMES or not eq or k in values:
-                raise RuntimeError("Unexpected bot.env format; file left untouched")
+                raise RuntimeError("Unexpected environment file format; file left untouched")
             values[k]=v
     model=values.get("COG_MODEL") or os.getenv("COG_MODEL")
     if not model:
@@ -85,10 +85,10 @@ def verify(values):
         raise RuntimeError("Deep Agents validation failed")
     print("Deep Agents candidate:",result["plan"]["id"],"tools:",",".join(result["calls"]))
 
-def save_config(values):
-    with tempfile.NamedTemporaryFile(mode="w",dir=CONFIG.parent,delete=False) as tmp:
+def save_config(path,values):
+    with tempfile.NamedTemporaryFile(mode="w",dir=path.parent,delete=False) as tmp:
         tmp.write("".join(k+"="+values[k]+"\n" for k in NAMES if values.get(k)))
-    os.replace(tmp.name,CONFIG)
+    os.replace(tmp.name,path)
 
 def main():
     os.umask(0o077)
@@ -100,14 +100,16 @@ def main():
     ctl("show","--property=Version")
     if ctl("is-active","--quiet","cogshield.service",check=False).returncode==0:
         raise RuntimeError("Already running; existing service left intact")
-    if not UNIT.is_file() or f"ExecStart={ROOT}/.venv/bin/python -u transport.py --deep" not in UNIT.read_text().splitlines():
+    unit=UNIT.read_text().splitlines() if UNIT.is_file() else []
+    if f"ExecStart={ROOT}/.venv/bin/python -u transport.py --deep" not in unit:
         raise RuntimeError("Missing or different service file. Inspect existing unit before starting.")
-    values=config(CONFIG)
-    first_setup=not CONFIG.exists() or not any(
-        line.partition("=")[2] for line in CONFIG.read_text().splitlines()
+    path=ROOT/".env" if f"EnvironmentFile={ROOT}/.env" in unit else CONFIG
+    values=config(path)
+    first_setup=not path.exists() or not any(
+        line.partition("=")[2] for line in path.read_text().splitlines()
         if line.partition("=")[0] in NAMES and not line.startswith("COG_MODEL="))
     if first_setup:
-        save_config(values)
+        save_config(path,values)
     try:
         verify(values)
     except ProposalError as e:
@@ -128,7 +130,7 @@ def main():
             detail+=f" at {Path(frame.filename).name}:{frame.lineno} {frame.name}"
         raise RuntimeError("Live check failed: "+detail) from None
     if not first_setup:
-        save_config(values)
+        save_config(path,values)
     ctl("daemon-reload")
     (ROOT/"socket.ready").unlink(missing_ok=True)
     ctl("start","cogshield.service")
