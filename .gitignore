@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+.env*
+*.sqlite3*
+*.db*
+*.log
+*.pem
+*.key
+*.mp4
+private/
+deep-trace*.json

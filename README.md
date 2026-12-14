@@ -1,1 +1,56 @@
-# CogShield
+# CogShield · Personal Cognitive Orchestrator
+
+대학원생의 14일 집중 패턴과 피로 보고, 일정 충돌을 기반으로 업무와 휴식 배치를 제안하는 해커톤 프로토타입이다. 기존 연결용 봇에 실제 후보 계산, Deep Agents 경로, 승인 상태와 재생 테스트를 추가했다.
+
+## 1. 인증 없이 재현하기
+
+Python 3.11 이상에서 다음을 실행한다.
+
+```bash
+python -m unittest -v
+python -X utf8 workflow.py
+```
+
+replay.json은 합성 자료를 이용한 규칙 실행 결과다. 아침 배정 → 승인 → 집중 보호 → 회의 연장 및 피로 보고 → 거절 → 동일 상황 보류 → 자율형 비교 → 적용 및 취소 → 촉박한 마감 → 오후형 비교 순으로 진행한다. 영상 재생성은 Pillow, ffmpeg, 한글 폰트가 필요하다. FONT_REG, FONT_BOLD, FFMPEG를 지정하고 python film.py를 실행한다. 영상의 자막은 기본 합성 시나리오 전용이다.
+
+## 2. Deep Agents
+
+```bash
+python -m pip install -r requirements.txt
+python -X utf8 workflow.py --deep
+python transport.py --deep
+```
+
+COG_MODEL은 openai: 뒤에 사용 가능한 도구 호출 모델명을 지정한다. OPENAI_API_KEY는 환경변수로 설정한다. 실제 모델은 유료 API 요청을 보낼 수 있다. --deep 실행 시 read_routine, read_calendar, read_profile, read_tasks, compare_plans를 모두 호출해야 한다. 모델은 후보 ID와 근거, 첫 행동을 선택한다. 도구 누락, 잘못된 JSON 또는 허용되지 않은 후보는 오류 처리한다. 모델 오류 시 규칙 모드로 전환하지 않는다. 저장된 calls는 도구 이름 목록이며 전체 LangSmith trace와 다르다.
+
+## 3. Slack
+
+Socket Mode 앱과 워크스페이스는 transport.py의 APP, TEAM으로 제한한다. SLACK_BOT_TOKEN과 connections:write 범위의 SLACK_APP_TOKEN을 사용한다. python transport.py는 오프라인 정책으로 실제 Slack에 연결한다. 두 프로세스를 동시에 실행하지 않는다.
+
+봇 DM에 plan, focus, demo, delay, tight, solo, late, check 2 4, status, reset 중 하나를 보내거나 /cogshield plan을 쓴다. check는 합성 회의 종료 시점의 집중도와 피로도를 각각 1~5로 입력한다. 모델 모드에서는 이 숫자가 외부 모델로 전달되므로 시연용 값만 쓴다. focus와 거절한 상황의 반복은 DM을 보내지 않는다. 적용·거절·오늘 끄기·취소는 DM에서 조작한다. 상태는 사용자별 session.sqlite3에 저장한다. reset은 해당 사용자의 시연 계획을 초기화한다.
+
+## 4. heart3 설치 준비
+
+Linux, Python 3.11+, venv, 사용자 systemd와 외부 API 통신이 필요하다. 공백 없는 프로젝트 경로에서 실행한다.
+
+```bash
+bash deploy.sh
+```
+
+서버 계정 전용 ~/.config/cogshield/bot.env에 위 네 변수를 설정한다. 스크립트는 기존 인증 파일과 서비스 설정을 덮어쓰지 않는다. 실제 계정에서 Deep Agents 재생이 성공한 뒤 아래 명령으로 실행한다.
+
+```bash
+systemctl --user daemon-reload
+systemctl --user start cogshield
+systemctl --user status cogshield
+# 종료
+systemctl --user stop cogshield
+```
+
+세션 종료 후 상시 운영은 서버 정책을 확인한다. 공유 저장소에 토큰, 개인 로그, 실제 사용자 자료를 올리지 않는다.
+
+## 5. 구현 경계
+
+현재는 합성 이벤트 재생으로 동작한다. 실제 캘린더 연동, 자동 시각 트리거, 일상 패턴 수집, 선호 학습은 미구현이다. 합성 업무 3개에 맞춘 전수 탐색이며 큰 업무 목록에는 적합하지 않다. 아침과 오후 이벤트는 각각 독립적인 일정 스냅샷이다. 승인한 계획은 모의 계획에만 반영된다. 서버와 Slack 인증, 실제 모델 실행 검증은 별도다. 14개 단위 테스트는 오프라인 전용이다.
+
+[PRD](CogShield_PRD_v2.md) · [Deep Agents](https://docs.langchain.com/oss/python/deepagents/overview) · [Slack Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/)

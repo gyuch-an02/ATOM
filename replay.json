@@ -1,0 +1,523 @@
+[
+  {
+    "event": "plan",
+    "version_before": 0,
+    "notify": true,
+    "inputs": {
+      "profile": "guided",
+      "now": 510,
+      "report": null,
+      "meeting": [
+        780,
+        840
+      ],
+      "tasks": [
+        [
+          "연구 가설 정리",
+          90,
+          1080,
+          1
+        ],
+        [
+          "증빙 정리",
+          30,
+          990,
+          0
+        ],
+        [
+          "분석 코드 작성",
+          90,
+          1080,
+          1
+        ]
+      ]
+    },
+    "decision": "PROPOSE",
+    "reason": "집중하기 좋은 시간에 고난도 업무를 배치했어요.",
+    "first_step": "연구 질문을 한 문장으로 적어보세요.",
+    "calls": [
+      "routine",
+      "calendar",
+      "profile",
+      "tasks",
+      "candidates"
+    ],
+    "mode": "offline",
+    "plan": {
+      "id": "rest",
+      "blocks": [
+        [
+          570,
+          660,
+          "연구 가설 정리"
+        ],
+        [
+          660,
+          675,
+          "휴식"
+        ],
+        [
+          780,
+          840,
+          "회의"
+        ],
+        [
+          840,
+          870,
+          "증빙 정리"
+        ],
+        [
+          870,
+          960,
+          "분석 코드 작성"
+        ]
+      ],
+      "missing": [],
+      "score": [
+        0,
+        0,
+        36.0,
+        0,
+        0,
+        2280
+      ]
+    },
+    "text": "집중하기 좋은 시간에 고난도 업무를 배치했어요.\n09:30–11:00  연구 가설 정리\n11:00–11:15  휴식\n13:00–14:00  회의\n14:00–14:30  증빙 정리\n14:30–16:00  분석 코드 작성\n첫 5분 · 연구 질문을 한 문장으로 적어보세요.",
+    "version_after": 0
+  },
+  {
+    "event": "accept",
+    "version_before": 0,
+    "notify": true,
+    "decision": "APPLIED",
+    "text": "모의 계획 적용 완료\n집중하기 좋은 시간에 고난도 업무를 배치했어요.\n09:30–11:00  연구 가설 정리\n11:00–11:15  휴식\n13:00–14:00  회의\n14:00–14:30  증빙 정리\n14:30–16:00  분석 코드 작성\n첫 5분 · 연구 질문을 한 문장으로 적어보세요.",
+    "version_after": 1
+  },
+  {
+    "event": "focus",
+    "version_before": 1,
+    "notify": false,
+    "inputs": {
+      "profile": "guided",
+      "now": 620,
+      "report": [
+        5,
+        1,
+        620
+      ],
+      "meeting": [
+        780,
+        840
+      ],
+      "tasks": [
+        [
+          "연구 가설 정리",
+          90,
+          1080,
+          1
+        ],
+        [
+          "증빙 정리",
+          30,
+          990,
+          0
+        ],
+        [
+          "분석 코드 작성",
+          90,
+          1080,
+          1
+        ]
+      ]
+    },
+    "decision": "KEEP",
+    "reason": "집중 중이며 새로운 일정 충돌이 없습니다.",
+    "calls": [],
+    "mode": "guard",
+    "version_after": 1
+  },
+  {
+    "event": "demo",
+    "version_before": 1,
+    "notify": true,
+    "inputs": {
+      "profile": "guided",
+      "now": 880,
+      "report": [
+        2,
+        4,
+        880
+      ],
+      "meeting": [
+        780,
+        880
+      ],
+      "tasks": [
+        [
+          "증빙 정리",
+          30,
+          990,
+          0
+        ],
+        [
+          "분석 코드 작성",
+          90,
+          1080,
+          1
+        ]
+      ]
+    },
+    "decision": "PROPOSE",
+    "reason": "회의가 길어져 오후 업무를 다시 배치했어요.",
+    "first_step": "분석할 데이터 파일을 열고 비교 조건 두 개를 적어보세요.",
+    "calls": [
+      "routine",
+      "calendar",
+      "profile",
+      "tasks",
+      "candidates"
+    ],
+    "mode": "offline",
+    "plan": {
+      "id": "rest",
+      "blocks": [
+        [
+          780,
+          880,
+          "회의"
+        ],
+        [
+          880,
+          895,
+          "휴식"
+        ],
+        [
+          895,
+          925,
+          "증빙 정리"
+        ],
+        [
+          940,
+          1030,
+          "분석 코드 작성"
+        ]
+      ],
+      "missing": [],
+      "score": [
+        0,
+        0,
+        36.0,
+        2,
+        125,
+        1835
+      ]
+    },
+    "text": "회의가 길어져 오후 업무를 다시 배치했어요.\n13:00–14:40  회의\n14:40–14:55  휴식\n14:55–15:25  증빙 정리\n15:40–17:10  분석 코드 작성\n첫 5분 · 분석할 데이터 파일을 열고 비교 조건 두 개를 적어보세요.",
+    "version_after": 1
+  },
+  {
+    "event": "reject",
+    "version_before": 1,
+    "notify": true,
+    "decision": "REJECT",
+    "text": "기존 계획을 유지하고 같은 제안을 보류합니다.",
+    "version_after": 1
+  },
+  {
+    "event": "demo",
+    "version_before": 1,
+    "notify": false,
+    "inputs": {
+      "profile": "guided",
+      "now": 880,
+      "report": [
+        2,
+        4,
+        880
+      ],
+      "meeting": [
+        780,
+        880
+      ],
+      "tasks": [
+        [
+          "증빙 정리",
+          30,
+          990,
+          0
+        ],
+        [
+          "분석 코드 작성",
+          90,
+          1080,
+          1
+        ]
+      ]
+    },
+    "decision": "HOLD",
+    "reason": "이전에 거절했거나 오늘 제안을 껐습니다.",
+    "version_after": 1
+  },
+  {
+    "event": "solo",
+    "version_before": 1,
+    "notify": true,
+    "inputs": {
+      "profile": "autonomous",
+      "now": 880,
+      "report": [
+        2,
+        4,
+        880
+      ],
+      "meeting": [
+        780,
+        880
+      ],
+      "tasks": [
+        [
+          "증빙 정리",
+          30,
+          990,
+          0
+        ],
+        [
+          "분석 코드 작성",
+          90,
+          1080,
+          1
+        ]
+      ]
+    },
+    "decision": "PROPOSE",
+    "reason": "회의가 길어져 오후 업무를 다시 배치했어요.",
+    "first_step": "",
+    "calls": [
+      "routine",
+      "calendar",
+      "profile",
+      "tasks",
+      "candidates"
+    ],
+    "mode": "offline",
+    "plan": {
+      "id": "rest",
+      "blocks": [
+        [
+          780,
+          880,
+          "회의"
+        ],
+        [
+          880,
+          895,
+          "휴식"
+        ],
+        [
+          895,
+          925,
+          "증빙 정리"
+        ],
+        [
+          940,
+          1030,
+          "분석 코드 작성"
+        ]
+      ],
+      "missing": [],
+      "score": [
+        0,
+        0,
+        36.0,
+        2,
+        125,
+        1835
+      ]
+    },
+    "text": "회의가 길어져 오후 업무를 다시 배치했어요.\n13:00–14:40  회의\n14:40–14:55  휴식\n14:55–15:25  증빙 정리\n15:40–17:10  분석 코드 작성",
+    "version_after": 1
+  },
+  {
+    "event": "accept",
+    "version_before": 1,
+    "notify": true,
+    "decision": "APPLIED",
+    "text": "모의 계획 적용 완료\n회의가 길어져 오후 업무를 다시 배치했어요.\n13:00–14:40  회의\n14:40–14:55  휴식\n14:55–15:25  증빙 정리\n15:40–17:10  분석 코드 작성",
+    "version_after": 2
+  },
+  {
+    "event": "undo",
+    "version_before": 2,
+    "notify": true,
+    "decision": "UNDO",
+    "text": "이전 모의 계획으로 복원했습니다.",
+    "version_after": 3
+  },
+  {
+    "event": "tight",
+    "version_before": 3,
+    "notify": true,
+    "inputs": {
+      "profile": "guided",
+      "now": 880,
+      "report": [
+        2,
+        4,
+        880
+      ],
+      "meeting": [
+        780,
+        880
+      ],
+      "tasks": [
+        [
+          "증빙 정리",
+          30,
+          990,
+          0
+        ],
+        [
+          "분석 코드 작성",
+          90,
+          960,
+          1
+        ]
+      ]
+    },
+    "decision": "PROPOSE",
+    "reason": "마감 전에 들어가지 않는 업무가 있어요.",
+    "first_step": "",
+    "calls": [
+      "routine",
+      "calendar",
+      "profile",
+      "tasks",
+      "candidates"
+    ],
+    "mode": "offline",
+    "plan": {
+      "id": "rest",
+      "blocks": [
+        [
+          780,
+          880,
+          "회의"
+        ],
+        [
+          880,
+          895,
+          "휴식"
+        ],
+        [
+          895,
+          925,
+          "증빙 정리"
+        ]
+      ],
+      "missing": [
+        [
+          "분석 코드 작성",
+          90,
+          960,
+          1
+        ]
+      ],
+      "score": [
+        1,
+        180,
+        0,
+        1,
+        55,
+        895
+      ]
+    },
+    "text": "마감 전에 들어가지 않는 업무가 있어요.\n13:00–14:40  회의\n14:40–14:55  휴식\n14:55–15:25  증빙 정리\n미배정 · 분석 코드 작성 90분 (16:00 마감)",
+    "version_after": 3
+  },
+  {
+    "event": "late",
+    "version_before": 3,
+    "notify": true,
+    "inputs": {
+      "profile": "guided",
+      "now": 510,
+      "report": null,
+      "meeting": [
+        780,
+        840
+      ],
+      "tasks": [
+        [
+          "연구 가설 정리",
+          90,
+          1080,
+          1
+        ],
+        [
+          "증빙 정리",
+          30,
+          990,
+          0
+        ],
+        [
+          "분석 코드 작성",
+          90,
+          1080,
+          1
+        ]
+      ]
+    },
+    "decision": "PROPOSE",
+    "reason": "집중하기 좋은 시간에 고난도 업무를 배치했어요.",
+    "first_step": "연구 질문을 한 문장으로 적어보세요.",
+    "calls": [
+      "routine",
+      "calendar",
+      "profile",
+      "tasks",
+      "candidates"
+    ],
+    "mode": "offline",
+    "plan": {
+      "id": "rest",
+      "blocks": [
+        [
+          570,
+          660,
+          "연구 가설 정리"
+        ],
+        [
+          660,
+          675,
+          "휴식"
+        ],
+        [
+          780,
+          840,
+          "회의"
+        ],
+        [
+          840,
+          870,
+          "증빙 정리"
+        ],
+        [
+          960,
+          1050,
+          "분석 코드 작성"
+        ]
+      ],
+      "missing": [],
+      "score": [
+        0,
+        0,
+        36.0,
+        0,
+        0,
+        2370
+      ]
+    },
+    "text": "집중하기 좋은 시간에 고난도 업무를 배치했어요.\n09:30–11:00  연구 가설 정리\n11:00–11:15  휴식\n13:00–14:00  회의\n14:00–14:30  증빙 정리\n16:00–17:30  분석 코드 작성\n첫 5분 · 연구 질문을 한 문장으로 적어보세요.",
+    "version_after": 3
+  }
+]
