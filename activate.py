@@ -1,4 +1,5 @@
 """Interactive first deployment on heart3. Requires Linux user systemd."""
+from engine import ProposalError
 import getpass
 import json
 import os
@@ -84,6 +85,11 @@ def verify(values):
         raise RuntimeError("Deep Agents validation failed")
     print("Deep Agents candidate:",result["plan"]["id"],"tools:",",".join(result["calls"]))
 
+def save_config(values):
+    with tempfile.NamedTemporaryFile(mode="w",dir=CONFIG.parent,delete=False) as tmp:
+        tmp.write("".join(k+"="+values[k]+"\n" for k in NAMES if values.get(k)))
+    os.replace(tmp.name,CONFIG)
+
 def main():
     os.umask(0o077)
     os.chdir(ROOT)
@@ -97,15 +103,32 @@ def main():
     if not UNIT.is_file() or f"ExecStart={ROOT}/.venv/bin/python -u transport.py --deep" not in UNIT.read_text().splitlines():
         raise RuntimeError("Missing or different service file. Inspect existing unit before starting.")
     values=config(CONFIG)
+    first_setup=not CONFIG.exists() or not any(
+        line.partition("=")[2] for line in CONFIG.read_text().splitlines()
+        if line.partition("=")[0] in NAMES and not line.startswith("COG_MODEL="))
+    if first_setup:
+        save_config(values)
     try:
         verify(values)
+    except ProposalError as e:
+        raise RuntimeError("Deep Agents: "+str(e)) from None
     except Exception as e:
         if type(e) is RuntimeError and str(e).startswith(("auth.test:", "apps.connections.open:", "Socket Mode", "Unexpected Slack")):
             raise
-        raise RuntimeError("Live check failed: "+type(e).__name__) from None
-    with tempfile.NamedTemporaryFile(mode="w",dir=CONFIG.parent,delete=False) as tmp:
-        tmp.write("".join(k+"="+values[k]+"\n" for k in NAMES if values.get(k)))
-    os.replace(tmp.name,CONFIG)
+        detail=type(e).__name__
+        status=getattr(e,"status_code",None) or getattr(getattr(e,"response",None),"status_code",None)
+        if isinstance(status,int):
+            detail+=f" HTTP {status}"
+        code=getattr(e,"code",None)
+        if isinstance(code,str) and re.fullmatch("[a-z_]{1,64}",code):
+            detail+=" "+code
+        if isinstance(e,ValueError):
+            import traceback
+            frame=traceback.extract_tb(e.__traceback__)[-1]
+            detail+=f" at {Path(frame.filename).name}:{frame.lineno} {frame.name}"
+        raise RuntimeError("Live check failed: "+detail) from None
+    if not first_setup:
+        save_config(values)
     ctl("daemon-reload")
     (ROOT/"socket.ready").unlink(missing_ok=True)
     ctl("start","cogshield.service")
