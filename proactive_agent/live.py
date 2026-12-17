@@ -1,0 +1,301 @@
+"""The real world behind the same interface as the mock one, and the collector that turns it into events.
+
+LiveWorld replaces the mock files with:
+  - the user's Google Calendar (read-only) as "primary"
+  - a second Google Calendar made for ATOM as "day-plan" (the only place ATOM writes, after approval)
+  - Drive files linked to tasks, for the one activity signal ATOM uses: how many characters the
+    draft changed since its block started (the content is read to count it and is not stored)
+  - Drive sharing for share_file, after approval
+  - tasks and state check-ins the user gives ATOM (kept in the run directory)
+  - the real clock
+
+Mail is not connected: the inbox is empty and send_email still writes to the local outbox only.
+
+Collector.poll() looks at the clock, the two calendars and the linked files and returns the events
+that are due now, in the same shape as a scenario line, so the agent, the gates and the decision
+log work exactly as in a replay.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Callable
+
+from .google_api import GoogleClient, GoogleError, file_id_of
+from .world import FMT, World, hm_to_min, min_to_hm, parse_ts
+
+log = logging.getLogger("atom.live")
+TASK_TAG = re.compile(r"atom:task=(\S+)")
+
+
+class LiveWorld(World):
+    def __init__(self, user_id: str, run_dir: Path, google: GoogleClient, primary_calendar: str, plan_calendar: str,
+                 clock: Callable[[], datetime] | None = None, cache_seconds: float = 30):
+        self.google, self.primary_calendar, self.plan_calendar = google, primary_calendar, plan_calendar
+        self.clock = clock or (lambda: datetime.now(google.tz).replace(tzinfo=None, second=0, microsecond=0))
+        self.cache_seconds = cache_seconds
+        self._cal: tuple[float, dict[str, list[dict[str, Any]]]] | None = None
+        super().__init__(user_id, Path(run_dir), now=self.clock())
+        self.tasks_path = self.run_dir / "tasks.json"
+        self.checkins_path = self.run_dir / "checkins.json"
+        self.activity_path = self.run_dir / "activity.json"
+        self.snapshots_path = self.run_dir / "file_snapshots.json"
+        self.tasks = self._read_json(self.tasks_path, [])
+        self.checkins = self._read_json(self.checkins_path, [])
+        self.activity = self._read_json(self.activity_path, [])
+        self.inbox = []
+
+    # ------------------------------------------------------------------ time
+    def set_event(self, event: dict[str, Any]) -> None:
+        super().set_event(event)
+        with self._lock:
+            self.now = self.clock()  # an approval can come long after its event; writes use the real time
+            self.save_tasks()
+
+    # ------------------------------------------------------------------ calendar (Google)
+    def calendar(self, fresh: bool = False) -> dict[str, list[dict[str, Any]]]:
+        with self._lock:
+            if not fresh and self._cal and time.monotonic() - self._cal[0] < self.cache_seconds:
+                return self._cal[1]
+            today = self.clock().date()
+            lo, hi = (today - timedelta(days=1)).isoformat(), (today + timedelta(days=7)).isoformat()
+            by_title = {t["title"]: t["id"] for t in self.tasks}
+            primary = []
+            for e in self.google.list_events(self.primary_calendar, lo, hi):
+                m = TASK_TAG.search(e.get("description", ""))
+                tid = m.group(1) if m else by_title.get(e["title"])
+                ev = {"id": e["id"], "date": e["date"], "start": e["start"], "end": e["end"], "title": e["title"], "updated": e["updated"]}
+                if tid and self.task(tid):
+                    ev["task_id"] = tid  # the user's own block for one of their tasks
+                else:
+                    ev["fixed"] = True
+                primary.append(ev)
+            plan = []
+            for e in self.google.list_events(self.plan_calendar, lo, hi):
+                p = e.get("private", {})
+                if p.get("agent") != "proactive":
+                    continue  # ATOM only reads back what it wrote itself
+                plan.append({"id": e["id"], "date": e["date"], "start": e["start"], "end": e["end"], "title": e["title"],
+                             "task_id": p.get("task_id") or None, "private": p})
+            cal = {"primary": primary, "day-plan": plan}
+            self._cal = (time.monotonic(), cal)
+            return cal
+
+    def write_day_plan(self, date: str, blocks: list[dict[str, Any]], plan_id: str) -> list[str]:
+        """Same rules as the mock: only the ATOM calendar, what already happened today stays."""
+        with self._lock:
+            cal = self.calendar(fresh=True)
+            keep = [b for b in blocks if b.get("cell") not in ("고정", "내 일정") and b.get("changed", True)]
+            new = [{"date": b.get("date") or date, "start": b["start"], "end": b["end"], "title": b["title"],
+                    "private": {"agent": "proactive", "plan_id": plan_id, "block_id": f"b{i:02d}", "cell": b.get("cell", ""),
+                                "task_id": b.get("task_id")}} for i, b in enumerate(keep)]
+            past = self.now.strftime("%H:%M") if self.today() == date else "00:00"
+
+            def stays(e: dict[str, Any]) -> bool:
+                if e["date"] == date:
+                    return e["end"] <= past
+                return not any(n["date"] == e["date"] and e["start"] < n["end"] and n["start"] < e["end"] for n in new)
+
+            for e in cal["day-plan"]:
+                if not stays(e):
+                    self.google.delete_event(self.plan_calendar, e["id"])
+            ids = [self.google.insert_event(self.plan_calendar, n["date"], n["start"], n["end"], n["title"], n["private"]) for n in new]
+            self._cal = None
+            return ids
+
+    # ------------------------------------------------------------------ tasks and check-ins (given by the user)
+    def save_tasks(self) -> None:
+        self._write_json(self.tasks_path, [{k: v for k, v in t.items() if not k.startswith("_")} for t in self.tasks])
+
+    def add_task(self, title: str, due: str, estimate_min: int = 60, type: str = "창의", importance: float = 0.6,
+                 file: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            n = 1 + max([int(t["id"][2:]) for t in self.tasks if re.fullmatch(r"t_\d+", t["id"])] or [0])
+            t = {"id": f"t_{n}", "title": title, "type": type, "importance": importance, "due": due,
+                 "estimate_min": estimate_min, "status": "open", "created_at": self.clock().strftime(FMT)}
+            if file:
+                t["file"] = file
+            self.tasks.append(t)
+            self.save_tasks()
+            self._cal = None  # a calendar event with this title now counts as the user's block for it
+            return t
+
+    def complete_task(self, task_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            t = self.task(task_id)
+            if t:
+                t["status"], t["done_at"] = "done", self.clock().strftime(FMT)
+                self.save_tasks()
+            return t
+
+    def change_due(self, task_id: str, new_due: str) -> tuple[str, str] | None:
+        with self._lock:
+            t = self.task(task_id)
+            if not t:
+                return None
+            old, t["due"] = t["due"], new_due
+            self.save_tasks()
+            return old, new_due
+
+    def add_checkin(self, kss: int, mental_fatigue: int, focus: int) -> dict[str, Any]:
+        with self._lock:
+            now = self.clock()
+            c = {"id": f"ck_{now.strftime('%m%d_%H%M')}", "at": now.strftime(FMT), "kss": kss, "mental_fatigue": mental_fatigue, "focus": focus}
+            self.checkins = [x for x in self.checkins if x["id"] != c["id"]] + [c]
+            self._write_json(self.checkins_path, self.checkins)
+            return c
+
+    # ------------------------------------------------------------------ edit activity (Drive)
+    def _file_id(self, task: dict[str, Any] | None) -> str | None:
+        return file_id_of(task.get("file", "")) if task else None
+
+    def snapshot_file(self, task_id: str, block_start: str) -> bool:
+        """Remember the linked file's size at the start of a block. False if the task has no Drive file."""
+        fid = self._file_id(self.task(task_id))
+        if not fid:
+            return False
+        meta = self.google.file_meta(fid)
+        with self._lock:
+            snaps = self._read_json(self.snapshots_path, {})
+            snaps[task_id] = {"from": block_start, "file_id": fid, "name": meta.get("name", fid),
+                              "modified": meta.get("modifiedTime", ""), "chars": self.google.file_chars(fid, meta.get("mimeType"))}
+            self._write_json(self.snapshots_path, snaps)
+        return True
+
+    def activity_for(self, task_id: str) -> dict[str, Any] | None:
+        snap = self._read_json(self.snapshots_path, {}).get(task_id)
+        if not snap:
+            return None
+        meta = self.google.file_meta(snap["file_id"])
+        edited = abs(self.google.file_chars(snap["file_id"], meta.get("mimeType")) - snap["chars"])
+        if edited == 0 and meta.get("modifiedTime", "") != snap["modified"]:
+            edited = 1  # saved again with the same length: something was touched
+        rec = {"id": f"act_{task_id}_{snap['from'][5:].replace('-', '').replace(':', '').replace('T', '_')}", "file": snap["name"],
+               "task_id": task_id, "from": snap["from"], "to": self.clock().strftime(FMT), "edited_chars": edited,
+               "source": "블록에 연결된 Drive 파일의 글자 수 변화 (내용은 저장하지 않음)"}
+        with self._lock:
+            self.activity = [a for a in self.activity if a["id"] != rec["id"]] + [rec]
+            self._write_json(self.activity_path, self.activity)
+        return rec
+
+    # ------------------------------------------------------------------ sharing (Drive)
+    def share(self, item: dict[str, Any]) -> str:
+        path, to = str(item.get("path", "")), str(item.get("to", ""))
+        fid = file_id_of(path)
+        if not fid:
+            for t in self.tasks:
+                snap_name = self._read_json(self.snapshots_path, {}).get(t["id"], {}).get("name")
+                if t.get("file") and path in (t["file"], t["title"], snap_name):
+                    fid = self._file_id(t)
+                    break
+        delivered, note = False, ""
+        if not fid:
+            note = "Drive 파일을 찾지 못해 기록만 남김"
+        elif "@" not in to:
+            note = "받는 사람이 메일 주소가 아니라서 기록만 남김"
+        else:
+            self.google.share_file(fid, to, str(item.get("message", "")))
+            delivered = True
+        with self._lock:
+            rows = self._read_json(self.shared_path, [])
+            sid = f"share_{len(rows) + 1:03d}"
+            rows.append(dict(item, id=sid, shared_at=self.clock().strftime(FMT), file_id=fid, delivered=delivered, note=note))
+            self._write_json(self.shared_path, rows)
+        return sid if delivered else f"{sid}, {note}"
+
+
+class Collector:
+    """Turns the clock, the calendars and the linked files into events. Each thing fires once."""
+
+    def __init__(self, world: LiveWorld, day_start: str | None = None, day_end: str | None = None,
+                 lead_min: int = 30, stall_min: int = 20, reminder_hours: int = 3):
+        sleep = world.profile.get("sleep", {"start": "23:00", "end": "07:30"})
+        self.world = world
+        self.day_start = day_start or min_to_hm((hm_to_min(sleep["end"]) + 60) % 1440)
+        self.day_end = day_end or min_to_hm((hm_to_min(sleep["start"]) - 120) % 1440)
+        self.lead_min, self.stall_min, self.reminder_hours = lead_min, stall_min, reminder_hours
+        self.path = world.run_dir / "collector.json"
+        self.state: dict[str, Any] = world._read_json(self.path, {"fired": {}, "seq": {}, "sig": {}, "sig_day": ""})
+
+    def _once(self, key: str, now: datetime) -> bool:
+        if key in self.state["fired"]:
+            return False
+        self.state["fired"][key] = now.strftime(FMT)
+        return True
+
+    def _event(self, now: datetime, type_: str, payload: dict[str, Any]) -> dict[str, Any]:
+        day = now.strftime("%m%d")
+        n = self.state["seq"][day] = self.state["seq"].get(day, 0) + 1
+        return {"id": f"L{day}-{n:02d}", "ts": now.strftime(FMT), "type": type_, "payload": payload}
+
+    def poll(self) -> list[dict[str, Any]]:
+        w = self.world
+        now = w.clock()
+        today, hm = now.strftime("%Y-%m-%d"), now.strftime("%H:%M")
+        out: list[dict[str, Any]] = []
+        try:
+            cal = w.calendar(fresh=True)
+        except GoogleError as e:
+            log.warning("calendar read failed: %s", e)
+            return out
+
+        if self.day_start <= hm < self.day_end and self._once(f"day.start:{today}", now):
+            out.append(self._event(now, "day.start", {"date": today}))
+
+        # the user's own calendar changed (or was only re-saved: the rule gate keeps that silent)
+        sig = {e["id"]: [e["date"], e["start"], e["end"], e["title"], e.get("updated", "")]
+               for e in cal["primary"] if today <= e["date"] <= (now + timedelta(days=1)).strftime("%Y-%m-%d")}
+        if self.state.get("sig_day") == today:
+            old = self.state["sig"]
+            names = ["date", "start", "end", "title"]
+            for eid, s in sig.items():
+                if eid not in old:
+                    out.append(self._event(now, "calendar.synced", {"ref": eid, "title": s[3], "fields_changed": ["created"]}))
+                elif s[:4] != old[eid][:4]:
+                    changed = [names[i] for i in range(4) if s[i] != old[eid][i]]
+                    out.append(self._event(now, "calendar.synced", {"ref": eid, "title": s[3], "fields_changed": changed}))
+                elif s[4] != old[eid][4]:
+                    out.append(self._event(now, "calendar.synced", {"ref": eid, "title": s[3], "fields_changed": ["updated"]}))
+            for eid, s in old.items():
+                if eid not in sig and s[0] >= today and not (s[0] == today and s[2] <= hm):
+                    out.append(self._event(now, "calendar.synced", {"ref": eid, "title": s[3], "fields_changed": ["deleted"]}))
+        self.state["sig"], self.state["sig_day"] = sig, today  # the first look of a day is the baseline
+
+        blocks = [e for e in cal["day-plan"] + cal["primary"] if e["date"] == today and e.get("task_id")]
+        for b in sorted(blocks, key=lambda b: b["start"]):
+            task = w.task(b["task_id"])
+            if not task or task["status"] == "done":
+                continue
+            start, end, m = hm_to_min(b["start"]), hm_to_min(b["end"]), hm_to_min(hm)
+            key = f"{today}:{b['start']}:{b['task_id']}"
+            if 0 < start - m <= self.lead_min and self._once("upcoming:" + key, now):
+                out.append(self._event(now, "block.upcoming", {"task_id": b["task_id"], "start": b["start"], "date": today}))
+            if not (start <= m < end) or not task.get("file"):
+                continue
+            try:
+                if self._once("snap:" + key, now):
+                    w.snapshot_file(b["task_id"], f"{today}T{b['start']}")
+                if m - start >= self.stall_min and self._once("stall:" + key, now):
+                    act = w.activity_for(b["task_id"])
+                    if act and act["edited_chars"] == 0:
+                        out.append(self._event(now, "activity.stall", {"task_id": b["task_id"], "file": act["file"], "minutes": m - start, "date": today, "start": b["start"]}))
+            except GoogleError as e:
+                log.warning("drive read failed for %s: %s", b["task_id"], e)
+
+        # reminders are set when a task is made and are not cancelled when it is finished:
+        # the rule gate re-reads the task and stays silent if it is already done
+        for t in w.tasks:
+            left = (parse_ts(t["due"]) - now).total_seconds() / 3600
+            if 0 < left <= self.reminder_hours and self._once(f"reminder:{t['id']}:{t['due']}", now):
+                out.append(self._event(now, "reminder.due", {"task_id": t["id"], "due": t["due"]}))
+
+        if hm >= self.day_end and f"day.start:{today}" in self.state["fired"] and self._once(f"day.end:{today}", now):
+            out.append(self._event(now, "day.end", {"date": today}))
+
+        w._write_json(self.path, self.state)
+        return out

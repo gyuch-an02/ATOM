@@ -1,0 +1,239 @@
+"""Google Calendar and Drive behind the world, the collector and the DM commands, with fakes (no network)."""
+
+from datetime import datetime
+
+from proactive_agent.google_api import GOOGLE_DOC, GoogleClient, file_id_of
+from proactive_agent.live import Collector, LiveWorld
+from slack_app import commands
+from slack_app.bridge import Approval, Bridge
+
+DOC = "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+LINK = f"https://docs.google.com/document/d/{DOC}/edit"
+
+
+class Res:
+    def __init__(self, data=None, status=200, text=""):
+        self._data, self.status_code, self.text = data or {}, status, text
+
+    def json(self):
+        return self._data
+
+
+class FakeSession:
+    def __init__(self, pages):
+        self.pages, self.calls = list(pages), []
+
+    def get(self, url, params=None, timeout=None):
+        self.calls.append(("GET", url, dict(params or {})))
+        return Res(self.pages.pop(0))
+
+    def post(self, url, params=None, json=None, timeout=None):
+        self.calls.append(("POST", url, params, json))
+        return Res({"id": "new1"})
+
+
+def test_list_events_maps_time_zone_and_skips_all_day_and_cancelled():
+    s = FakeSession([
+        {"items": [
+            {"id": "a", "summary": "랩 미팅", "start": {"dateTime": "2026-12-21T04:00:00Z"}, "end": {"dateTime": "2026-12-21T05:00:00Z"}, "updated": "u1"},
+            {"id": "b", "summary": "휴가", "start": {"date": "2026-12-21"}, "end": {"date": "2026-12-22"}},
+            {"id": "c", "status": "cancelled", "start": {"dateTime": "2026-12-21T04:00:00Z"}, "end": {"dateTime": "2026-12-21T05:00:00Z"}},
+        ], "nextPageToken": "p2"},
+        {"items": [{"id": "d", "start": {"dateTime": "2026-12-21T23:00:00+09:00"}, "end": {"dateTime": "2026-12-22T01:00:00+09:00"},
+                    "extendedProperties": {"private": {"agent": "proactive"}}}]},
+    ])
+    evs = GoogleClient(session=s).list_events("me@example.com", "2026-12-21", "2026-12-21")
+    assert [(e["id"], e["date"], e["start"], e["end"]) for e in evs] == [("a", "2026-12-21", "13:00", "14:00"), ("d", "2026-12-21", "23:00", "23:59")]
+    assert evs[1]["private"] == {"agent": "proactive"} and evs[1]["title"] == "(제목 없음)"
+    assert "me%40example.com" in s.calls[0][1] and s.calls[1][2]["pageToken"] == "p2"
+
+
+def test_insert_event_body_and_file_ids():
+    s = FakeSession([])
+    assert GoogleClient(session=s).insert_event("plan", "2026-12-21", "10:00", "12:00", "3장", {"agent": "proactive", "task_id": None}) == "new1"
+    body = s.calls[0][3]
+    assert body["start"] == {"dateTime": "2026-12-21T10:00:00", "timeZone": "Asia/Seoul"}
+    assert body["extendedProperties"]["private"] == {"agent": "proactive"}
+    assert file_id_of(LINK) == DOC and file_id_of(DOC) == DOC and file_id_of("thesis/ch3.md") is None
+
+
+class FakeGoogle:
+    """Stands in for GoogleClient: two calendars and Drive files in memory."""
+
+    def __init__(self):
+        from zoneinfo import ZoneInfo
+        self.tz = ZoneInfo("Asia/Seoul")
+        self.cals = {"primary": [], "plan": []}
+        self.files = {DOC: {"name": "3장 초안", "mimeType": GOOGLE_DOC, "modifiedTime": "m0", "chars": 1000}}
+        self.shared, self.n = [], 0
+
+    def list_events(self, cal, lo, hi):
+        return [dict(e) for e in self.cals[cal] if lo <= e["date"] <= hi]
+
+    def insert_event(self, cal, date, start, end, title, private):
+        self.n += 1
+        self.cals[cal].append({"id": f"g{self.n}", "date": date, "start": start, "end": end, "title": title, "updated": "u",
+                               "private": {k: v for k, v in private.items() if v is not None}, "description": ""})
+        return f"g{self.n}"
+
+    def delete_event(self, cal, event_id):
+        self.cals[cal] = [e for e in self.cals[cal] if e["id"] != event_id]
+
+    def file_meta(self, fid):
+        f = self.files[fid]
+        return {"id": fid, "name": f["name"], "mimeType": f["mimeType"], "modifiedTime": f["modifiedTime"]}
+
+    def file_chars(self, fid, mime=None):
+        return self.files[fid]["chars"]
+
+    def share_file(self, fid, email, message="", role="reader"):
+        self.shared.append((fid, email, message))
+        return "perm1"
+
+
+def pevent(id_, date, start, end, title, updated="u0"):
+    return {"id": id_, "date": date, "start": start, "end": end, "title": title, "updated": updated, "private": {}, "description": ""}
+
+
+def make(tmp_path, at="2026-12-21T08:35"):
+    g = FakeGoogle()
+    clock = {"now": datetime.strptime(at, "%Y-%m-%dT%H:%M")}
+    w = LiveWorld("seo_jiwon", tmp_path / "live", g, "primary", "plan", clock=lambda: clock["now"], cache_seconds=0)
+
+    def set_time(hm, date="2026-12-21"):
+        clock["now"] = datetime.strptime(f"{date}T{hm}", "%Y-%m-%dT%H:%M")
+    return g, w, set_time
+
+
+def test_calendar_marks_user_blocks_and_reads_only_its_own_plan_events(tmp_path):
+    g, w, _ = make(tmp_path)
+    t = w.add_task("학위논문 3장 초안", "2026-12-31T18:00", 240, file=LINK)
+    g.cals["primary"] = [pevent("p1", "2026-12-21", "13:00", "14:00", "랩 미팅"), pevent("p2", "2026-12-21", "14:00", "16:00", "학위논문 3장 초안")]
+    g.cals["plan"] = [dict(pevent("x1", "2026-12-21", "09:00", "10:00", "남이 넣은 일정")),
+                      dict(pevent("x2", "2026-12-21", "10:00", "12:00", "3장"), private={"agent": "proactive", "task_id": t["id"]})]
+    cal = w.calendar()
+    assert cal["primary"][0].get("fixed") and cal["primary"][1].get("task_id") == t["id"] and "fixed" not in cal["primary"][1]
+    assert [e["id"] for e in cal["day-plan"]] == ["x2"]
+    assert {"p1", "p2", "x2", t["id"]} <= w.known_ids()
+
+
+def test_write_day_plan_touches_only_the_atom_calendar(tmp_path):
+    g, w, set_time = make(tmp_path)
+    g.cals["primary"] = [pevent("p1", "2026-12-21", "13:00", "14:00", "랩 미팅")]
+    g.cals["plan"] = [dict(pevent("old_done", "2026-12-21", "07:00", "08:00", "지난 칸"), private={"agent": "proactive"}),
+                      dict(pevent("old_next", "2026-12-21", "10:00", "11:00", "옛 배치"), private={"agent": "proactive"})]
+    before = [dict(e) for e in g.cals["primary"]]
+    ids = w.write_day_plan("2026-12-21", [
+        {"start": "10:00", "end": "12:00", "title": "3장", "cell": "창의", "task_id": "t_1", "changed": True},
+        {"start": "13:00", "end": "14:00", "title": "랩 미팅", "cell": "고정"},
+        {"start": "14:00", "end": "16:00", "title": "그대로", "cell": "창의", "changed": False},
+    ], "plan_x")
+    assert len(ids) == 1 and g.cals["primary"] == before
+    plan = {e["id"]: e for e in g.cals["plan"]}
+    assert "old_done" in plan and "old_next" not in plan  # what already happened stays, the rest is replaced
+    assert plan[ids[0]]["private"] == {"agent": "proactive", "plan_id": "plan_x", "block_id": "b00", "cell": "창의", "task_id": "t_1"}
+
+
+def test_collector_fires_each_thing_once(tmp_path):
+    g, w, set_time = make(tmp_path, "2026-12-21T08:00")
+    t = w.add_task("학위논문 3장 초안", "2026-12-31T18:00", 240, file=LINK)
+    g.cals["plan"] = [dict(pevent("b1", "2026-12-21", "10:00", "12:00", "3장"), private={"agent": "proactive", "task_id": t["id"]})]
+    c = Collector(w)
+    assert (c.day_start, c.day_end) == ("08:30", "21:00")  # from the profile's sleep 23:00-07:30
+    assert c.poll() == []
+    set_time("08:31")
+    assert [e["type"] for e in c.poll()] == ["day.start"] and c.poll() == []
+    set_time("09:35")
+    up = c.poll()
+    assert [(e["type"], e["payload"]["task_id"], e["payload"]["start"]) for e in up] == [("block.upcoming", t["id"], "10:00")]
+    set_time("10:01")
+    assert c.poll() == [] and (w.run_dir / "file_snapshots.json").exists()
+    set_time("10:21")
+    stall = c.poll()
+    assert [e["type"] for e in stall] == ["activity.stall"] and stall[0]["payload"]["minutes"] == 21
+    assert w.activity_for(t["id"])["edited_chars"] == 0 and stall[0]["payload"]["file"] == "3장 초안"
+    assert Collector(w).poll() == []  # a restarted collector remembers what it fired
+    set_time("21:05")
+    assert [e["type"] for e in c.poll()] == ["day.end"]
+
+
+def test_no_stall_when_the_draft_changed(tmp_path):
+    g, w, set_time = make(tmp_path, "2026-12-21T10:00")
+    t = w.add_task("학위논문 3장 초안", "2026-12-31T18:00", 240, file=LINK)
+    g.cals["plan"] = [dict(pevent("b1", "2026-12-21", "10:00", "12:00", "3장"), private={"agent": "proactive", "task_id": t["id"]})]
+    c = Collector(w)
+    c.poll()
+    g.files[DOC]["chars"] = 1180
+    set_time("10:25")
+    assert [e["type"] for e in c.poll()] == []
+    assert w.activity_for(t["id"])["edited_chars"] == 180
+
+
+def test_calendar_changes_and_the_silence_gate(tmp_path):
+    g, w, set_time = make(tmp_path, "2026-12-21T09:00")
+    g.cals["primary"] = [pevent("p1", "2026-12-21", "13:00", "14:00", "랩 미팅")]
+    c = Collector(w)
+    assert [e["type"] for e in c.poll()] == ["day.start"]  # the first look is the baseline, no change events
+    g.cals["primary"][0]["updated"] = "u1"  # saved again, nothing else changed
+    set_time("09:05")
+    evs = c.poll()
+    assert [(e["type"], e["payload"]["fields_changed"]) for e in evs] == [("calendar.synced", ["updated"])]
+    r = Bridge(w, "scripted").handle_event(evs[0])
+    assert (r.decision, r.gate, r.out) == ("silent", "prefilter", [])  # no model call, nothing shown
+    g.cals["primary"][0].update(start="15:00", end="16:00", updated="u2")
+    set_time("09:10")
+    assert [e["payload"]["fields_changed"] for e in c.poll()] == [["start", "end"]]
+
+
+def test_reminder_for_a_finished_task_is_silenced_by_rereading(tmp_path):
+    g, w, set_time = make(tmp_path, "2026-12-21T15:30")
+    t = w.add_task("발표 자료", "2026-12-21T18:00", 60)
+    w.complete_task(t["id"])
+    evs = [e for e in Collector(w).poll() if e["type"] == "reminder.due"]
+    assert len(evs) == 1
+    r = Bridge(w, "scripted").handle_event(evs[0])
+    assert (r.decision, r.gate) == ("silent", "reread")
+
+
+def test_day_plan_goes_to_google_only_after_approval(tmp_path):
+    g, w, set_time = make(tmp_path, "2026-12-21T08:31")
+    w.add_task("학위논문 3장 초안", "2026-12-31T18:00", 240, importance=0.9)
+    g.cals["primary"] = [pevent("p1", "2026-12-21", "13:00", "14:00", "랩 미팅")]
+    b = Bridge(w, "scripted")
+    r = b.handle_event(Collector(w).poll()[0])
+    assert isinstance(r.out[0], Approval) and r.out[0].actions[0]["name"] == "write_calendar"
+    assert g.cals["plan"] == []
+    b.decide(r.event_id, "approve")
+    assert g.cals["plan"] and all(e["private"]["agent"] == "proactive" for e in g.cals["plan"])
+    assert [e["title"] for e in g.cals["primary"]] == ["랩 미팅"]
+
+
+def test_share_goes_through_drive_only_with_a_file_and_an_address(tmp_path):
+    g, w, _ = make(tmp_path)
+    w.add_task("실험 보고서", "2026-12-23T18:00", 60, file=LINK)
+    assert w.share({"path": LINK, "to": "coauthor@example.com", "message": "초안입니다"}) == "share_001"
+    assert g.shared == [(DOC, "coauthor@example.com", "초안입니다")]
+    assert "기록만" in w.share({"path": "없는 파일.md", "to": "coauthor@example.com", "message": ""})
+    assert "기록만" in w.share({"path": "실험 보고서", "to": "공동저자", "message": ""})
+    assert len(g.shared) == 1
+
+
+def test_dm_commands(tmp_path):
+    g, w, _ = make(tmp_path, "2026-12-21T09:00")
+    c = Collector(w)
+    reply, evs = commands.handle(f"할 일 추가: 3장 초안 | 마감 12-22 18:00 | 2시간 | 중요 | 파일 <{LINK}>", w, c)
+    t = w.tasks[0]
+    assert (t["title"], t["due"], t["estimate_min"], t["importance"], t["file"]) == ("3장 초안", "2026-12-22T18:00", 120, 0.8, LINK)
+    assert "가정" in reply and not evs  # the type was not said, so ATOM says what it assumed
+    assert "마감" in commands.handle("할 일 추가: 제목만", w, c)[0] and len(w.tasks) == 1
+    assert t["id"] in commands.handle("할 일", w, c)[0]
+    reply, evs = commands.handle(f"마감 {t['id']} 내일 12:00", w, c)
+    assert evs[0]["type"] == "deadline.changed" and evs[0]["payload"]["new_due"] == "2026-12-22T12:00" == w.task(t["id"])["due"]
+    reply, evs = commands.handle("체크인 졸림 7 피로 6 집중 3", w, c)
+    assert evs[0]["type"] == "state.checkin" and w.latest_checkin()["kss"] == 7
+    assert commands.handle("체크인 졸림 7", w, c)[1] == []
+    assert commands.handle("계획", w, c)[1][0]["type"] == "day.start"
+    commands.handle(f"완료 {t['id']}", w, c)
+    assert w.task(t["id"])["status"] == "done"
+    assert commands.handle("안녕", w, c) is None
+    assert LiveWorld("seo_jiwon", tmp_path / "live", g, "primary", "plan", clock=w.clock).tasks[0]["status"] == "done"  # kept on disk

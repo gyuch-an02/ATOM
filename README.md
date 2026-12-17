@@ -42,19 +42,19 @@ DecisionAuditMiddleware (after_agent)
 | 채팅 화면 | `langgraph dev` + Agent Chat UI (한국어 패치, `ui/`) |
 | Slack DM | `slack_app/`: 같은 에이전트를 Slack에 연결. 승인 요청은 버튼, 질문의 답은 스레드 |
 
-## 캘린더 (mock)
+## 캘린더 (재생에서는 mock)
 
 `data/world/calendar.json` 에 캘린더가 둘 있습니다.
 
 - `primary`: 사용자 자신의 일정입니다. 에이전트는 읽기만 합니다.
 - `day-plan`: 에이전트 전용 '하루 배치' 캘린더입니다. 에이전트는 승인을 받은 뒤 여기에만 씁니다. 각 칸에는 `private.agent`, `plan_id`, `block_id`, `cell` 표시가 붙어 있어 에이전트가 자기 칸만 찾아 고칩니다. 사용자 일정과 똑같은 칸이나 고정 일정은 다시 쓰지 않습니다(같은 일정이 두 번 보이지 않게).
 
-실행할 때마다 원본을 `outputs/<사용자>/calendar.json` 으로 복사해서 쓰므로 `data/` 는 바뀌지 않습니다. 같은 모양으로 Google Calendar 구현을 붙이는 것(보조 캘린더 하나 + `extendedProperties.private`)은 다음 단계로 남겨 두었습니다.
+실행할 때마다 원본을 `outputs/<사용자>/calendar.json` 으로 복사해서 쓰므로 `data/` 는 바뀌지 않습니다. 같은 모양의 Google Calendar 구현(보조 캘린더 하나 + `extendedProperties.private`)은 `proactive_agent/live.py` 에 있고 `python -m slack_app.run --live` 로 씁니다. 가짜 Google 응답으로 테스트했고 실제 계정으로는 아직 확인하지 않았습니다.
 
 ## 무엇이 실제이고 무엇이 대역인가
 
 - 실제로 동작하는 것: 이벤트 한 건이 들어오면 규칙 관문 → Deep Agent(도구 호출) → 승인 대기(interrupt) → 기억 쓰기 → 결정 기록까지 이어지는 흐름. `langgraph dev` 서버와 Agent Chat UI에서 승인·거절도 실제로 눌러 볼 수 있습니다. 온보딩 문항과 채점, 점수 계산도 코드로 돕니다.
-- 대역인 것: 이벤트를 만들어 내는 수집기는 없습니다. 이벤트는 `data/scenarios/two_days.jsonl`에 적힌 이틀치 시나리오이고, 캘린더·메일·편집 기록도 `data/world/`의 mock 파일입니다. 지금까지의 실행 결과는 대역 모델(`scripted`)로 만든 것이고, 실제 LLM으로는 아직 돌리지 않았습니다.
+- 대역인 것: 재생에서는 이벤트가 `data/scenarios/two_days.jsonl`에 적힌 이틀치 시나리오이고, 캘린더·메일·편집 기록도 `data/world/`의 mock 파일입니다. 실제 시각, Google Calendar, Drive에서 이벤트를 만드는 수집기는 `--live` 방식에 있지만 가짜 응답으로만 테스트했고 실제 계정으로는 아직 확인하지 않았습니다. 메일은 어느 방식에서도 연결되어 있지 않습니다. 지금까지의 실행 결과는 대역 모델(`scripted`)로 만든 것이고, 실제 LLM으로는 아직 돌리지 않았습니다.
 - 편집 신호: 착수 정체 위험은 블록에 연결된 초안 파일 하나에서 블록 시작 뒤 바뀐 글자 수만 씁니다. 창 전환, 키 입력, 화면, 다른 앱은 보지 않습니다. 실제로 붙일 때도 그 파일의 크기·수정 시각만 읽는 방식을 전제로 합니다.
 
 ## 설치
@@ -130,7 +130,13 @@ python -m replay.seed_server --url http://127.0.0.1:2024 --until e07 --leave-pen
 python -m slack_app.run --user seo_jiwon
 ```
 
-ATOM이 Slack DM으로 먼저 말을 걸고, 캘린더 쓰기·메일·공유는 DM의 승인 / 거절 버튼으로 통제합니다. 이벤트는 재생과 같은 시나리오 파일에서 오고 캘린더는 mock입니다. 앱 설정과 실행은 `slack_app/README.md` 를 보세요. 심사용 재현에는 Slack이 필요 없습니다.
+ATOM이 Slack DM으로 먼저 말을 걸고, 캘린더 쓰기·메일·공유는 DM의 승인 / 거절 버튼으로 통제합니다. 위 명령은 재생과 같은 시나리오 파일과 mock 캘린더를 씁니다.
+
+```bash
+python -m slack_app.run --live --user me
+```
+
+`--live` 는 실제 시각, 내 Google Calendar(읽기만), ATOM 전용 Google Calendar(승인 후 쓰기), 할 일에 연결한 Drive 파일(글자 수 변화로 정체 감지, 승인 후 공유)을 씁니다. 준비와 명령은 `slack_app/README.md` 를 보세요. 심사용 재현에는 Slack도 Google도 필요 없습니다.
 
 ### 테스트
 
@@ -167,6 +173,8 @@ proactive_agent/
   prompts.py       사용자 프로필로 만드는 시스템 프롬프트
   onboarding.py    성향·크로노타입 문항, 채점, 프로필 쓰기, 터미널 CLI
   onboarding_graph.py  채팅 온보딩(langgraph dev의 onboarding 어시스턴트)
+  google_api.py    Google Calendar, Drive REST (서비스 계정)
+  live.py          실제 캘린더·파일·시계로 된 세계와 이벤트 수집기
   world.py         mock 세계(캘린더·할 일·메일·편집 기록·상태 체크)와 결정 로그
   testing/         테스트 대역 모델
 slack_app/         Slack DM 화면 (Socket Mode, 승인·거절 버튼)

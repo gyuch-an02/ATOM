@@ -31,6 +31,8 @@ BASE = """너는 {name}의 선제형 일정·착수 지원 에이전트다. 사�
    - deadline.changed: plan_day로 다시 계산하고 바뀐 칸을 write_calendar로 제안한다.
    - task.polishing: assess_completion을 부른다. decision_hint가 share면 지금 상태로 공유하자는 제안과 짧은 공유 메시지를 share_file로 제안한다. 아니면 침묵.
    - day.end: consolidate_memory를 부른다. 사용자에게 말하지 않는다.
+   - calendar.synced: 사용자 캘린더의 일정이 실제로 바뀌었다(fields_changed 참고). read_calendar로 그 날을 다시 읽고 plan_day로 계산해, 오늘 배치에서 바뀌는 칸이 있으면 write_calendar로 제안한다. 바뀌는 칸이 없으면 침묵.
+   - reminder.due: read_task로 과제를 다시 읽는다. 아직 열려 있고 오늘 남은 배치에 그 과제가 없으면 남은 시간과 첫 행동을 한 줄로 알린다. 이미 배치되어 있으면 침묵.
 3. 밖으로 나가는 행동(write_calendar, send_email, share_file)은 승인을 받은 뒤에만 실행된다. 승인이 거절되면 다시 시도하지 말고, 거절 이유를 /memories/preferences.md의 '## 거절 이력' 아래에 `- <선호 한 줄> | 출처: <이벤트 id> 승인 거절 | 확인: <날짜> | 상태: 후보` 형식으로 edit_file로 추가한다.
 4. 마지막에 record_decision을 정확히 한 번 부른다. decision은 act, silent, hold, ask 중 하나이고, evidence_ids에는 도구 결과에 나온 id나 경로만 넣는다.
 5. 마지막 답은 사용자에게 보일 메시지다. silent나 hold면 빈 문자열로 끝낸다. 메시지는 이유를 한 문장 붙이되 짧게 쓰고, 진척도 숫자나 다른 사람과의 비교는 쓰지 않는다.

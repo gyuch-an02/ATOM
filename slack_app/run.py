@@ -43,12 +43,17 @@ def main() -> None:
     ap.add_argument("--model", default=None, help="e.g. anthropic:claude-sonnet-5-5, or scripted")
     ap.add_argument("--pace", type=float, default=0, help="seconds between events; 0 = wait for '다음'")
     ap.add_argument("--keep", action="store_true", help="keep the previous run directory")
+    ap.add_argument("--live", action="store_true", help="real clock, Google Calendar and Drive instead of the scenario")
+    ap.add_argument("--poll", type=float, default=60, help="--live: seconds between looks at the calendar and files")
     args = ap.parse_args()
     load_env(ROOT / ".env")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     log = logging.getLogger("atom.slack")
 
-    missing = [k for k in ("SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "SLACK_USER_ID") if not os.environ.get(k)]
+    need = ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "SLACK_USER_ID"]
+    if args.live:
+        need += ["GOOGLE_SERVICE_ACCOUNT_FILE", "ATOM_PRIMARY_CALENDAR_ID", "ATOM_PLAN_CALENDAR_ID"]
+    missing = [k for k in need if not os.environ.get(k)]
     if missing:
         raise SystemExit(f".env에 {', '.join(missing)} 값이 필요합니다. slack_app/README.md를 보세요.")
 
@@ -61,10 +66,22 @@ def main() -> None:
     from .surface import Surface
 
     user = args.user or os.environ.get("PROACTIVE_USER", "seo_jiwon")
-    run_dir = ROOT / "outputs" / "slack" / user
-    if run_dir.exists() and not args.keep:
-        shutil.rmtree(run_dir)
-    world = World(user, run_dir)
+    collector = None
+    if args.live:
+        from proactive_agent.google_api import GoogleClient
+        from proactive_agent.live import Collector, LiveWorld
+
+        from . import commands
+        run_dir = ROOT / "outputs" / "live" / user  # kept between runs: tasks, memories and the decision log live here
+        google = GoogleClient(key_file=os.environ["GOOGLE_SERVICE_ACCOUNT_FILE"], tz=os.environ.get("ATOM_TZ", "Asia/Seoul"))
+        world = LiveWorld(user, run_dir, google, os.environ["ATOM_PRIMARY_CALENDAR_ID"], os.environ["ATOM_PLAN_CALENDAR_ID"])
+        world.calendar()  # fail now, with a clear message, if the calendars are not shared with the service account
+        collector = Collector(world)
+    else:
+        run_dir = ROOT / "outputs" / "slack" / user
+        if run_dir.exists() and not args.keep:
+            shutil.rmtree(run_dir)
+        world = World(user, run_dir)
     bridge = Bridge(world, args.model)
 
     app = App(token=os.environ["SLACK_BOT_TOKEN"])
@@ -72,10 +89,17 @@ def main() -> None:
     channel = app.client.conversations_open(users=owner)["channel"]["id"]
     surface = Surface(bridge, app.client, channel)
 
-    events = [json.loads(line) for line in open(args.scenario, encoding="utf-8") if line.strip()]
+    events = [] if args.live else [json.loads(line) for line in open(args.scenario, encoding="utf-8") if line.strip()]
     queue = [e for e in events if e["type"] not in ("user.decision", "user.reply")]
     cursor = {"i": 0}
     feed_lock = threading.Lock()
+
+    def run_event(ev: dict) -> None:
+        try:
+            surface.on_event(ev)
+        except Exception as e:
+            log.exception("event %s failed", ev["id"])
+            app.client.chat_postMessage(channel=channel, text=f"{ev['type']} 처리 중 오류가 났습니다: {str(e)[:200]}")
 
     def play_next() -> bool:
         with feed_lock:
@@ -83,16 +107,21 @@ def main() -> None:
                 return False
             ev = queue[cursor["i"]]
             cursor["i"] += 1
-        try:
-            surface.on_event(ev)
-        except Exception:
-            log.exception("event %s failed", ev["id"])
-            app.client.chat_postMessage(channel=channel, text=f"이벤트 {ev['id']} 처리 중 오류가 났습니다. 서버 로그를 확인해 주세요.")
+        run_event(ev)
         return True
+
+    def explain_quiet(ev: dict, say) -> None:
+        """ATOM itself says nothing on silent or hold; this line only answers a command the user typed."""
+        if surface.root_ts.get(ev["id"]):
+            return
+        r = world.final_log().get(ev["id"], {})
+        word = {"silent": "침묵", "hold": "보류"}.get(r.get("decision"), r.get("decision", "?"))
+        say(text=f"_({ev['ts'].replace('T', ' ')} {ev['type']}: {word}. {r.get('reason', '')})_")
 
     def status() -> str:
         waiting = [k for k, v in bridge.pending.items() if v]
-        return (f"사용자 {user}, 모델 {world.model_name}, 이벤트 {cursor['i']}/{len(queue)} 진행"
+        progress = f"실시간, 오늘 기록 {sum(1 for r in world.final_log().values() if r.get('date') == world.today())}건" if args.live else f"이벤트 {cursor['i']}/{len(queue)} 진행"
+        return (f"사용자 {user}, 모델 {world.model_name}, {progress}"
                 + (f", 승인 대기 {', '.join(waiting)}" if waiting else ""))
 
     @app.action("atom_approve")
@@ -126,19 +155,43 @@ def main() -> None:
             if not surface.on_thread_reply(event["thread_ts"], text):
                 say(text="지금 이 스레드에는 열린 질문이 없어요.", thread_ts=event["thread_ts"])
             return
-        if text in ("다음", "next"):
+        if text in ("상태", "status"):
+            say(text=status())
+        elif args.live:
+            res = commands.handle(text, world, collector)
+            if res is None:
+                say(text=commands.HELP)
+                return
+            reply, evs = res
+            if reply:
+                say(text=reply)
+            with feed_lock:
+                for ev in evs:
+                    run_event(ev)
+                    explain_quiet(ev, say)
+            if text == "지금" and not evs:
+                say(text="_지금은 새로 알릴 일이 없어요._")
+        elif text in ("다음", "next"):
             if not play_next():
                 say(text="시나리오의 이벤트를 모두 지나왔습니다.")
             else:
-                ev = queue[cursor["i"] - 1]
-                if not surface.root_ts.get(ev["id"]):  # silent or hold: ATOM itself says nothing, this line answers the command
-                    r = world.final_log().get(ev["id"], {})
-                    word = {"silent": "침묵", "hold": "보류"}.get(r.get("decision"), r.get("decision", "?"))
-                    say(text=f"_({ev['ts'].replace('T', ' ')} {ev['type']}: {word}. {r.get('reason', '')})_")
-        elif text in ("상태", "status"):
-            say(text=status())
+                explain_quiet(queue[cursor["i"] - 1], say)
         else:
             say(text="`다음`은 다음 이벤트를 진행하고, `상태`는 진행 상황을 보여 줍니다. 질문에는 그 메시지의 스레드에 답해 주세요.")
+
+    if args.live:
+        def watch() -> None:
+            stop = threading.Event()
+            while True:
+                try:
+                    with feed_lock:
+                        for ev in collector.poll():
+                            run_event(ev)
+                except Exception:
+                    log.exception("poll failed")
+                if stop.wait(args.poll):
+                    return
+        threading.Thread(target=watch, daemon=True).start()
 
     if args.pace > 0:
         def loop() -> None:

@@ -2,10 +2,18 @@
 
 ATOM이 Slack DM으로 먼저 말을 걸고, 캘린더 쓰기·메일·공유는 DM의 승인 / 거절 버튼을 눌러야 실행됩니다. Socket Mode라서 공개 주소나 서버 포트가 필요 없고, 이 프로세스가 떠 있는 동안 동작합니다.
 
-## 무엇이 실제이고 무엇이 대역인가
+## 두 가지 실행 방식
 
-- 실제: Slack DM 알림, 승인·거절 버튼, 거절 이유 입력, 스레드에 답하기, 판단 에이전트(Deep Agents)와 규칙 관문, 기억 쓰기, 결정 기록.
-- 대역: 이벤트는 아직 시나리오 파일(`data/scenarios/two_days.jsonl`)에서 옵니다. 캘린더·메일·편집 기록도 `data/world/`의 mock이고, 시각은 각 이벤트에 적힌 시나리오 시각입니다. Google Calendar나 Drive에는 연결되어 있지 않습니다.
+| | 시나리오 (`python -m slack_app.run`) | 실시간 (`python -m slack_app.run --live`) |
+|---|---|---|
+| 이벤트 | `data/scenarios/two_days.jsonl`의 이틀치 | 실제 시각, Google Calendar, Drive 파일에서 수집 |
+| 캘린더 | `data/world/`의 mock | 내 Google Calendar(읽기만) + ATOM 전용 캘린더(승인 후 쓰기) |
+| 할 일 | mock | DM으로 알려 준 것 (`할 일 추가: …`) |
+| 편집 기록 | mock | 할 일에 연결한 Drive 파일의 글자 수 변화 |
+| 파일 공유 | mock 기록 | 승인 후 Drive 공유 |
+| 메일 | mock | 연결되어 있지 않음 (받은 메일 이벤트 없음, 보내기는 로컬 기록만) |
+
+두 방식 모두 Slack DM 알림, 승인·거절 버튼, 거절 이유 입력, 스레드에 답하기, 판단 에이전트(Deep Agents)와 규칙 관문, 기억 쓰기, 결정 기록은 같은 코드로 돕니다.
 
 ## Slack 앱 만들기 (한 번만)
 
@@ -30,6 +38,56 @@ python -m slack_app.run --user seo_jiwon --model scripted   # 모델 키 없이 
 - `상태`라고 보내면 진행 상황을 보여 줍니다.
 - 기록은 `outputs/slack/<사용자>/`에 재생과 같은 형식(`decision_log.jsonl` 등)으로 남습니다.
 
+## 실시간 방식 준비 (Google Calendar, Drive)
+
+ATOM은 서비스 계정으로 Google에 접근합니다. 내 계정의 비밀번호나 전체 권한을 주지 않고, 아래에서 공유한 캘린더와 파일만 보입니다.
+
+1. Google Cloud 콘솔에서 프로젝트를 고르고 Google Calendar API와 Google Drive API를 켭니다.
+2. 서비스 계정을 만들고 JSON 키를 내려받아 `private/google.json`에 둡니다. `private/`는 저장소에 올라가지 않습니다. 서비스 계정의 주소(`…@….iam.gserviceaccount.com`)를 적어 둡니다.
+3. Google Calendar에서 내 캘린더 → 설정 및 공유 → 특정 사용자와 공유 → 서비스 계정 주소를 "모든 일정 세부정보 보기"로 추가합니다. ATOM은 이 캘린더를 읽기만 합니다.
+4. 새 캘린더를 하나 만듭니다(예: "ATOM 하루 배치"). 같은 방법으로 서비스 계정을 "일정 변경"으로 추가합니다. ATOM은 승인을 받은 뒤 이 캘린더에만 씁니다. 설정의 "캘린더 통합"에 있는 캘린더 ID(`…@group.calendar.google.com`)를 적어 둡니다.
+5. 초안 파일(또는 그 폴더)을 Drive에서 서비스 계정 주소와 공유합니다. 정체 감지만 쓰려면 "뷰어", ATOM이 승인 후 다른 사람에게 공유까지 하게 하려면 "편집자"로 공유합니다.
+6. `.env`에 적습니다.
+
+```
+GOOGLE_SERVICE_ACCOUNT_FILE=private/google.json
+ATOM_PRIMARY_CALENDAR_ID=내주소@gmail.com
+ATOM_PLAN_CALENDAR_ID=…@group.calendar.google.com
+```
+
+7. 성향 프로필이 없으면 먼저 만듭니다: `python -m proactive_agent.onboarding ask --user me`
+8. 실행합니다: `python -m slack_app.run --live --user me`
+
+### 실시간 방식에서 ATOM이 스스로 알아채는 것
+
+| 이벤트 | 언제 |
+|---|---|
+| `day.start` | 하루 시작 시각(수면 끝 + 1시간)이 되면 하루 한 번 |
+| `block.upcoming` | 할 일이 연결된 블록 시작 30분 전 |
+| `activity.stall` | 블록이 시작되고 20분이 지났는데 연결된 Drive 파일이 그대로일 때 |
+| `calendar.synced` | 내 캘린더의 오늘·내일 일정이 생기거나 바뀌거나 지워졌을 때. 저장 시각만 바뀐 경우는 규칙 관문이 침묵으로 처리 |
+| `reminder.due` | 마감 3시간 전. 이미 끝난 일이면 규칙 관문이 침묵으로 처리 |
+| `day.end` | 하루 마무리 시각(수면 시작 - 2시간) |
+
+Drive 파일은 글자 수를 세려고 읽지만 내용은 저장하지 않고, 파일 이름, 수정 시각, 글자 수만 `outputs/live/<사용자>/`에 남깁니다.
+
+### DM으로 알려 주는 것
+
+```
+할 일 추가: 3장 초안 | 마감 12-22 18:00 | 120분 | 창의 | 중요 | 파일 https://docs.google.com/document/d/…
+할 일                         열린 할 일 보기
+완료 t_1
+마감 t_1 12-25 18:00          마감을 바꾸고 다시 판단
+체크인 졸림 7 피로 6 집중 3   지금 상태 (각 1~9)
+계획                          지금 하루 배치를 요청
+지금                          기다리지 않고 바로 확인
+상태
+```
+
+내 캘린더의 일정 제목이 할 일 제목과 같거나 설명에 `atom:task=t_1`이 있으면 그 할 일을 위한 내 블록으로 보고, 나머지 일정은 옮길 수 없는 고정 일정으로 봅니다.
+
+기록은 `outputs/live/<사용자>/`에 재생과 같은 형식으로 쌓이고, 다시 띄워도 할 일, 기억, 결정 기록이 이어집니다.
+
 ## 구조
 
 ```
@@ -37,14 +95,21 @@ slack_app/
   bridge.py    이벤트 → 에이전트 → 보여 줄 것(승인 요청, 말). Slack을 모름
   render.py    승인 카드와 거절 이유 창 (Block Kit)
   surface.py   DM에 올리고, 버튼과 스레드 답을 bridge로 돌려보냄
-  run.py       Socket Mode 연결, 시나리오 진행
+  run.py       Socket Mode 연결, 시나리오 진행 또는 실시간 수집
+  commands.py  실시간 방식의 DM 명령 (할 일, 마감, 체크인)
+proactive_agent/
+  google_api.py  Google Calendar, Drive REST (서비스 계정)
+  live.py        LiveWorld(실제 캘린더·파일·시계)와 Collector(이벤트 수집)
   manifest.yaml  Slack 앱 설정
 ```
 
-`tests/test_slack.py`가 가짜 Slack 클라이언트와 테스트 대역 모델로 승인, 거절, 질문과 답, 침묵을 확인합니다. 실제 Slack 워크스페이스에 연결한 실행은 아직 확인하지 않았습니다.
+`tests/test_slack.py`는 가짜 Slack 클라이언트로, `tests/test_live.py`는 가짜 Google 응답으로 승인, 거절, 질문과 답, 침묵, 캘린더 쓰기 범위, 정체 감지, 명령을 확인합니다. 실제 Slack 워크스페이스와 실제 Google 계정에 연결한 실행은 아직 확인하지 않았습니다.
 
 ## 한계
 
 - 프로세스를 다시 띄우면 승인 대기 중이던 요청은 사라집니다(체크포인트가 메모리에 있음).
 - 승인 카드에서 '고쳐서 승인'은 아직 없습니다. 승인과 거절만 됩니다.
 - 사용자 한 명, DM 하나만 다룹니다.
+- 실시간 방식의 편집 신호는 글자 수의 순증감이라, 같은 양을 지우고 쓴 경우는 수정 시각이 바뀐 것으로만 알아챕니다.
+- 실시간 방식에서 상태 지도는 온보딩의 사전값이고, 마무리 단계 감지(`task.polishing`)와 메일은 아직 수집하지 않습니다.
+- 하루 종일 일정은 읽지 않습니다.
