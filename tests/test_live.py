@@ -142,7 +142,7 @@ def test_collector_fires_each_thing_once(tmp_path):
     assert (c.day_start, c.day_end) == ("08:30", "21:00")  # from the profile's sleep 23:00-07:30
     assert c.poll() == []
     set_time("08:31")
-    assert [e["type"] for e in c.poll()] == ["day.start"] and c.poll() == []
+    assert [e["type"] for e in c.poll()] == ["day.start", "work.start"] and c.poll() == []
     set_time("09:35")
     up = c.poll()
     assert [(e["type"], e["payload"]["task_id"], e["payload"]["start"]) for e in up] == [("block.upcoming", t["id"], "10:00")]
@@ -173,7 +173,7 @@ def test_calendar_changes_and_the_silence_gate(tmp_path):
     g, w, set_time = make(tmp_path, "2026-12-21T09:00")
     g.cals["primary"] = [pevent("p1", "2026-12-21", "13:00", "14:00", "랩 미팅")]
     c = Collector(w)
-    assert [e["type"] for e in c.poll()] == ["day.start"]  # the first look is the baseline, no change events
+    assert [e["type"] for e in c.poll()] == ["day.start", "work.start"]  # the first look is the baseline, no change events
     g.cals["primary"][0]["updated"] = "u1"  # saved again, nothing else changed
     set_time("09:05")
     evs = c.poll()
@@ -183,6 +183,19 @@ def test_calendar_changes_and_the_silence_gate(tmp_path):
     g.cals["primary"][0].update(start="15:00", end="16:00", updated="u2")
     set_time("09:10")
     assert [e["payload"]["fields_changed"] for e in c.poll()] == [["start", "end"]]
+
+
+def test_held_items_come_back_when_a_fixed_event_ends(tmp_path):
+    g, w, set_time = make(tmp_path, "2026-12-21T13:30")
+    g.cals["primary"] = [pevent("p1", "2026-12-21", "13:00", "14:00", "랩 미팅"), pevent("p0", "2026-12-21", "09:00", "10:00", "아침 회의")]
+    c = Collector(w)
+    c.poll()
+    w.add_hold({"id": "L1221-90", "ts": "2026-12-21T13:20", "type": "message.received", "payload": {}}, "2026-12-21T14:00", "랩 미팅 중")
+    set_time("14:05")
+    ended = [e for e in c.poll() if e["type"] == "calendar.ended"]
+    assert [e["payload"]["ref"] for e in ended] == ["p1"]  # the morning meeting ended long ago and does not fire
+    assert [h["id"] for h in w.attach_holds(ended[0])["payload"]["held"]] == ["L1221-90"]
+    assert c.poll() == []
 
 
 def test_reminder_for_a_finished_task_is_silenced_by_rereading(tmp_path):

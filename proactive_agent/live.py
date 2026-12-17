@@ -53,6 +53,9 @@ class LiveWorld(World):
         self.activity = self._read_json(self.activity_path, [])
         self.inbox_path = self.run_dir / "inbox.json"
         self.inbox = self._read_json(self.inbox_path, [])  # only mail that arrived while ATOM was watching
+        # the sample world's sent box and DM lines belong to the personas, not to this user
+        # shortcut: DM lines stay in memory, so a restart forgets them; persist them if that matters
+        self.sent, self.conversation = [], []
 
     # ------------------------------------------------------------------ time
     def set_event(self, event: dict[str, Any]) -> None:
@@ -239,6 +242,14 @@ class Collector:
 
         if self.day_start <= hm < self.day_end and self._once(f"day.start:{today}", now):
             out.append(self._event(now, "day.start", {"date": today}))
+
+        # boundaries: held items whose wait is over come back here (World.attach_holds)
+        if w.profile.get("work_hours", {"start": "08:30"})["start"] <= hm and self._once(f"work.start:{today}", now):
+            out.append(self._event(now, "work.start", {"date": today}))
+        for e in cal["primary"]:
+            if e["date"] == today and e.get("fixed") and 0 <= hm_to_min(hm) - hm_to_min(e["end"]) <= 30 \
+                    and self._once(f"ended:{today}:{e['id']}", now):
+                out.append(self._event(now, "calendar.ended", {"ref": e["id"]}))
 
         # the user's own calendar changed (or was only re-saved: the rule gate keeps that silent)
         sig = {e["id"]: [e["date"], e["start"], e["end"], e["title"], e.get("updated", "")]

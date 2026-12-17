@@ -23,7 +23,7 @@ ATOM이 Slack DM으로 먼저 말을 걸고, 캘린더 쓰기·메일·공유는
 4. Slack에서 내 프로필 → 더 보기(⋮) → 멤버 ID 복사. `U`로 시작하는 값이 `SLACK_USER_ID`입니다. ATOM은 이 사람에게만 말하고 이 사람의 버튼만 받습니다.
 5. 세 값을 `.env`에 적습니다. `.env`는 저장소에 올라가지 않습니다.
 
-manifest가 요청하는 것: 봇 권한 `chat:write`, `im:history`, `im:write`, `reactions:write`(처리 상태 이모지), `commands`(`/atom`), `files:write`, `files:read`(내 기억을 파일로 받기), 이벤트 `message.im`, `app_home_opened`(홈 탭), 홈 탭과 메시지 탭, 버튼과 창(interactivity), Socket Mode. 설치한 뒤에 권한을 더하면 다시 설치해야 합니다.
+manifest가 요청하는 것: 봇 권한 `chat:write`, `im:history`, `im:write`, `reactions:write`(처리 상태 이모지), `commands`(`/atom`), `files:write`, `files:read`(내 기억을 파일로 받기), `users:read`, `users:read.email`(Slack 주소의 캘린더를 공유만으로 연결), 이벤트 `message.im`, `app_home_opened`(홈 탭), 홈 탭과 메시지 탭, 버튼과 창(interactivity), Socket Mode. 설치한 뒤에 권한을 더하면 다시 설치해야 합니다.
 
 ## 실행
 
@@ -40,31 +40,33 @@ python -m slack_app.run --user seo_jiwon --model scripted   # 모델 키 없이 
 - `상태`라고 보내면 진행 상황을 보여 줍니다.
 - 기록은 `outputs/slack/<사용자>/`에 재생과 같은 형식(`decision_log.jsonl` 등)으로 남습니다.
 
-## 실시간 방식 준비 (Google Calendar, Drive)
+## 실시간 방식 준비 (내 Google Calendar 연결)
 
-ATOM은 서비스 계정으로 Google에 접근합니다. 내 계정의 비밀번호나 전체 권한을 주지 않고, 아래에서 공유한 캘린더와 파일만 보입니다.
+ATOM은 서비스 계정 하나로 Google에 접근합니다. 서비스 계정은 운영자가 한 번 만들고, 사용자는 Slack DM에서 자기 캘린더를 그 주소와 공유해 연결합니다. 내 계정의 비밀번호나 전체 권한을 주지 않고, 공유한 캘린더와 파일만 보입니다.
 
-1. Google Cloud 콘솔에서 프로젝트를 고르고 Google Calendar API와 Google Drive API를 켭니다.
-2. 서비스 계정을 만들고 JSON 키를 내려받아 `private/google.json`에 둡니다. `private/`는 저장소에 올라가지 않습니다. 서비스 계정의 주소(`…@….iam.gserviceaccount.com`)를 적어 둡니다.
-3. Google Calendar에서 내 캘린더 → 설정 및 공유 → 특정 사용자와 공유 → 서비스 계정 주소를 "모든 일정 세부정보 보기"로 추가합니다. ATOM은 이 캘린더를 읽기만 합니다.
-4. 새 캘린더를 하나 만듭니다(예: "ATOM 하루 배치"). 같은 방법으로 서비스 계정을 "일정 변경"으로 추가합니다. ATOM은 승인을 받은 뒤 이 캘린더에만 씁니다. 설정의 "캘린더 통합"에 있는 캘린더 ID(`…@group.calendar.google.com`)를 적어 둡니다.
-5. 초안 파일(또는 그 폴더)을 Drive에서 서비스 계정 주소와 공유합니다. 정체 감지만 쓰려면 "뷰어", ATOM이 승인 후 다른 사람에게 공유까지 하게 하려면 "편집자"로 공유합니다.
-6. `.env`에 적습니다.
+운영자가 한 번 하는 일:
 
-```
-GOOGLE_SERVICE_ACCOUNT_FILE=private/google.json
-ATOM_PRIMARY_CALENDAR_ID=내주소@gmail.com
-ATOM_PLAN_CALENDAR_ID=…@group.calendar.google.com
-```
+1. Google Cloud 콘솔에서 프로젝트를 고르고 Google Calendar API를 켭니다(Drive 정체 감지까지 쓰려면 Google Drive API도).
+2. 서비스 계정을 만들고 JSON 키를 내려받아 `private/google.json`에 둡니다. `private/`는 저장소에 올라가지 않습니다.
+3. `.env`에 `GOOGLE_SERVICE_ACCOUNT_FILE=private/google.json`을 적습니다.
+4. 실행합니다: `python -m slack_app.run --live --user me`
 
-7. (선택) Gmail 읽기. 서비스 계정으로는 개인 Gmail을 읽을 수 없어서 본인 계정으로 한 번 동의합니다.
+그다음은 DM에서 진행됩니다:
+
+5. 성향 프로필(`data/users/<user>/profile.json`)이 없으면 온보딩 질문을 하나씩 합니다. 답할 때마다 저장하므로 봇을 다시 띄워도 이어서 묻습니다. 실제 사용자의 프로필과 기억은 git에 올라가지 않습니다.
+6. 캘린더 연결(옛 ATOM과 같은 절차). ATOM이 알려 주는 서비스 계정 주소를 Google 캘린더의 "설정 및 공유 → 특정 사용자와 공유"에 "모든 일정 세부정보 보기"로 추가합니다. ATOM은 이 캘린더를 읽기만 합니다.
+   - Slack 계정 주소의 캘린더라면 공유한 뒤 [공유했어요]만 누르면 됩니다. 이 방법은 봇 권한 `users:read`, `users:read.email`이 있어야 하고, 없으면 아래 방법으로 안내합니다.
+   - 다른 주소라면 그 주소를 DM으로 보냅니다. 본인 캘린더인지 확인하려고 ATOM이 `ATOM-XXXXXX` 제목을 주고, 15분 안에 그 캘린더에 그 제목의 일정을 직접 만들어야 연결됩니다(다른 사람이 보낸 초대는 인정하지 않습니다).
+   - 학교나 회사 계정은 관리자 설정 때문에 바깥 공유가 "바쁨 여부만"으로 제한될 수 있습니다.
+7. [배치 캘린더 만들기]를 누르면 ATOM이 "ATOM 하루 배치" 캘린더를 만들어 내 주소에 공유합니다(초대 메일이 갑니다). ATOM은 승인을 받은 뒤 이 캘린더에만 씁니다. 연결 정보는 `private/links.json`에 Slack 사용자 ID별로 남습니다.
+8. 나중에 다른 캘린더로 바꾸려면 DM에 `캘린더 연결`이라고 보냅니다.
+9. (선택) Drive. 초안 파일(또는 그 폴더)을 서비스 계정 주소와 공유합니다. 정체 감지만 쓰려면 "뷰어", ATOM이 승인 후 다른 사람에게 공유까지 하게 하려면 "편집자"로 공유합니다.
+10. (선택) Gmail 읽기. 서비스 계정으로는 개인 Gmail을 읽을 수 없어서 본인 계정으로 한 번 동의합니다.
    - Google Cloud 콘솔에서 Gmail API를 켜고, OAuth 동의 화면을 "외부, 테스트"로 만든 뒤 테스트 사용자에 본인 주소를 추가합니다.
    - 사용자 인증 정보 → OAuth 클라이언트 ID → "데스크톱 앱"으로 만들고 JSON을 `private/gmail_client.json`에 둡니다.
    - `python -m proactive_agent.gmail_api`를 실행해 브라우저에서 동의합니다. 권한은 읽기 전용(`gmail.readonly`) 하나이고, `private/gmail_token.json`이 생깁니다. 서버에서 돌릴 때는 PC에서 만든 토큰 파일을 서버의 `private/`로 옮깁니다.
    - `.env`에 `GMAIL_TOKEN_FILE=private/gmail_token.json`을 적습니다.
    - 동의 화면이 "테스트" 상태이면 Google이 토큰을 7일 뒤 만료시킵니다. 만료되면 위 명령을 다시 실행합니다.
-8. 성향 프로필(`data/users/<user>/profile.json`)이 없으면 `--live`로 띄웠을 때 DM에서 온보딩 질문을 하나씩 먼저 합니다. 다 답하면 프로필을 저장하고 실제 캘린더로 시작합니다. 터미널에서 하려면 `python -m proactive_agent.onboarding ask --user me`. 실제 사용자의 프로필과 기억은 git에 올라가지 않습니다.
-9. 실행합니다: `python -m slack_app.run --live --user me`
 
 ### 실시간 방식에서 ATOM이 스스로 알아채는 것
 

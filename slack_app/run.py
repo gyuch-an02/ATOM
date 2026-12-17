@@ -39,37 +39,92 @@ def load_env(path: Path) -> None:
             os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
-def onboard_in_dm(user: str, log: logging.Logger) -> None:
-    """The onboarding questions (proactive_agent.onboarding.Session) one by one in the DM, then the profile is
-    written under data/users/<user>/ (ignored by git) and the live run starts. Blocks until the last answer."""
+def slack_email(client, uid: str) -> str | None:
+    """The address Slack verified for this member (needs users:read and users:read.email); None without them."""
+    try:
+        return client.users_info(user=uid)["user"]["profile"].get("email")
+    except Exception as e:  # no scope, no network: fall back to asking for the address
+        logging.getLogger("atom.slack").info("Slack email unavailable: %s", str(e)[:60])
+        return None
+
+
+def link_actions(app, owner: str, linker, email: str | None, post, ready):
+    """The 캘린더 연결 buttons (old cs_link_start / cs_link_verify, plus ATOM's plan calendar). `ready(link)` runs
+    whenever the user's calendar and the plan calendar are both in place. Returns the handler for typed text."""
+    def show(text: str, buttons) -> None:
+        post(text, buttons)
+        link = linker.linked(owner)
+        if link and link.get("plan"):
+            ready(link)
+
+    for action_id, step in (("atom_link_start", lambda: linker.connect(owner, "", email)),
+                            ("atom_link_verify", lambda: linker.verify(owner)),
+                            ("atom_plan_create", lambda: linker.plan_reply(owner))):
+        def handler(ack, body, step=step):
+            ack()
+            if body["user"]["id"] == owner:
+                show(*step())
+        app.action(action_id)(handler)
+    return lambda text: show(*linker.connect(owner, text, email))
+
+
+def setup_in_dm(user: str, owner: str, linker, log: logging.Logger) -> dict:
+    """What a live run needs first, asked in the DM: the onboarding answers (saved after each one, so a restart
+    resumes), then the user's own Google Calendar and ATOM's plan calendar. Blocks until both are done."""
     from slack_bolt import App
     from slack_bolt.adapter.socket_mode import SocketModeHandler
 
-    from proactive_agent.onboarding import Session, summary_text, write_user
+    from proactive_agent.onboarding import USERS, summary_text, write_user
+
+    from . import setup, views
 
     app = App(token=os.environ["SLACK_BOT_TOKEN"])
-    owner = os.environ["SLACK_USER_ID"]
     channel = app.client.conversations_open(users=owner)["channel"]["id"]
-    s, done = Session(), threading.Event()
-    app.client.chat_postMessage(channel=channel, text=s.start())
+    path = ROOT / "outputs" / "live" / user / "onboarding.json"
+    s, done, result = setup.load_session(path), threading.Event(), {}
+
+    def post(text: str, buttons=()) -> None:
+        app.client.chat_postMessage(channel=channel, text=text, blocks=views.card(text, list(buttons)))
+
+    def ready(link: dict) -> None:
+        if not done.is_set():
+            result.update(link)
+            post("이제 실제 캘린더로 시작합니다. `도움말`로 할 수 있는 일을 볼 수 있어요.")
+            done.set()
+
+    typed = link_actions(app, owner, linker, slack_email(app.client, owner), post, ready)
+
+    def profiled() -> bool:
+        return (USERS / user / "profile.json").exists()
 
     @app.event("message")
     def answer(event, say):
         if event.get("channel_type") != "im" or event.get("user") != owner or event.get("subtype") or done.is_set():
             return
-        reply, finished = s.answer(event.get("text") or "")
+        text = event.get("text") or ""
+        if profiled():
+            typed(text)  # without an address this shows the linking guide again
+            return
+        reply, finished = s.answer(text)
+        setup.save_session(path, s)
         if not finished:
             say(text=reply)
             return
-        profile = write_user(s.record(user))
-        say(text=summary_text(profile) + "\n\n이제 실제 캘린더로 시작합니다. `도움말`로 할 수 있는 일을 볼 수 있어요.")
-        done.set()
+        post(summary_text(write_user(s.record(user))))
+        path.unlink()
+        typed("")
 
     handler = SocketModeHandler(app, os.environ["SLACK_APP_TOKEN"])
     handler.connect()
-    log.info("ATOM Slack: %s 온보딩을 DM에서 진행합니다", user)
+    log.info("ATOM Slack: %s 준비(온보딩, 캘린더 연결)를 DM에서 진행합니다", user)
+    if profiled():
+        typed("")
+    else:
+        post(setup.resume_text(s))
+        setup.save_session(path, s)
     done.wait()
     handler.close()
+    return result
 
 
 def main() -> None:
@@ -88,7 +143,7 @@ def main() -> None:
 
     need = ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "SLACK_USER_ID"]
     if args.live:
-        need += ["GOOGLE_SERVICE_ACCOUNT_FILE", "ATOM_PRIMARY_CALENDAR_ID", "ATOM_PLAN_CALENDAR_ID"]
+        need += ["GOOGLE_SERVICE_ACCOUNT_FILE"]
     missing = [k for k in need if not os.environ.get(k)]
     if missing:
         raise SystemExit(f".env에 {', '.join(missing)} 값이 필요합니다. slack_app/README.md를 보세요.")
@@ -100,25 +155,32 @@ def main() -> None:
 
     from . import commands, memory, views
     from .bridge import Bridge
+    from .setup import link_request
     from .surface import KIND, Surface
 
     user = args.user or os.environ.get("PROACTIVE_USER", "seo_jiwon")
-    collector = None
+    owner = os.environ["SLACK_USER_ID"]
+    collector = linker = None
     if args.live:
-        from proactive_agent.onboarding import USERS
-        if not (USERS / user / "profile.json").exists():
-            onboard_in_dm(user, log)  # a real account needs the user's own profile first; asked in the DM, saved locally
         from proactive_agent.google_api import GoogleClient
         from proactive_agent.live import Collector, LiveWorld
+        from proactive_agent.onboarding import USERS
+
+        from .setup import Linker
 
         run_dir = ROOT / "outputs" / "live" / user  # kept between runs: tasks, memories and the decision log live here
-        google = GoogleClient(key_file=os.environ["GOOGLE_SERVICE_ACCOUNT_FILE"], tz=os.environ.get("ATOM_TZ", "Asia/Seoul"))
+        key = os.environ["GOOGLE_SERVICE_ACCOUNT_FILE"]
+        google = GoogleClient(key_file=key, tz=os.environ.get("ATOM_TZ", "Asia/Seoul"))
+        linker = Linker(google.session, json.loads(Path(key).read_text(encoding="utf-8"))["client_email"])
+        link = linker.linked(owner)
+        if not (USERS / user / "profile.json").exists() or not (link and link.get("plan")):
+            link = setup_in_dm(user, owner, linker, log)  # the user's own profile and calendar, both asked in the DM
         gmail = None
         if os.environ.get("GMAIL_TOKEN_FILE"):
             from proactive_agent.gmail_api import GmailClient
             gmail = GmailClient(token_file=os.environ["GMAIL_TOKEN_FILE"], tz=os.environ.get("ATOM_TZ", "Asia/Seoul"))
-        world = LiveWorld(user, run_dir, google, os.environ["ATOM_PRIMARY_CALENDAR_ID"], os.environ["ATOM_PLAN_CALENDAR_ID"], gmail=gmail)
-        world.calendar()  # fail now, with a clear message, if the calendars are not shared with the service account
+        world = LiveWorld(user, run_dir, google, link["calendar"], link["plan"], gmail=gmail)
+        world.calendar()  # fail now, with a clear message, if the calendar is no longer shared with the service account
         collector = Collector(world)
     else:
         run_dir = ROOT / "outputs" / "slack" / user
@@ -128,9 +190,14 @@ def main() -> None:
     bridge = Bridge(world, args.model)
 
     app = App(token=os.environ["SLACK_BOT_TOKEN"])
-    owner = os.environ["SLACK_USER_ID"]
     channel = app.client.conversations_open(users=owner)["channel"]["id"]
     surface = Surface(bridge, app.client, channel)
+
+    typed_link = None
+    if linker:
+        def relinked(link: dict) -> None:
+            world.primary_calendar, world.plan_calendar, world._cal = link["calendar"], link["plan"], None
+        typed_link = link_actions(app, owner, linker, slack_email(app.client, owner), surface.post_card, relinked)
 
     events = [] if args.live else [json.loads(line) for line in open(args.scenario, encoding="utf-8") if line.strip()]
     queue = [e for e in events if e["type"] not in ("user.decision", "user.reply")]
@@ -235,6 +302,9 @@ def main() -> None:
                     return True
                 explain_quiet(queue[cursor["i"] - 1], say)
                 return ok
+            if typed_link and link_request(text):
+                typed_link(text)
+                return True
             r = commands.handle(text, world, make_event, collector.poll if collector else None, KIND)
             if r is None:
                 try:
