@@ -218,3 +218,19 @@ def test_undo_after_a_later_replan_reports_nothing_to_take_back(tmp_path):
     assert w.undo_day_plan("plan_a") is None
     assert w.undo_day_plan("plan_b") == 1  # back to the state before B, which is A
     assert [e["title"] for e in w.calendar()["day-plan"] if e["private"].get("plan_id") in ("plan_a", "plan_b")] == ["A"]
+
+
+def test_the_working_mark_is_removed_even_when_the_run_fails(tmp_path):
+    from tests.test_slack import FakeSlack, make
+    bridge, slack, surface = make(tmp_path)
+    with pytest.raises(RuntimeError):
+        with surface.working("1.0"):
+            raise RuntimeError("model down")
+    assert slack.reactions == [("add", "1.0"), ("remove", "1.0")]
+
+    class NoScope(FakeSlack):
+        def reactions_add(self, **kw):
+            raise Exception("missing_scope")
+    surface.client = NoScope()
+    with surface.working("2.0"):
+        pass  # the run goes on without the mark

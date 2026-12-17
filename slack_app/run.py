@@ -135,7 +135,8 @@ def main() -> None:
     def approve(ack, body):
         ack()
         if body["user"]["id"] == owner:
-            surface.on_approve(body["actions"][0]["value"])
+            with surface.working(body["message"]["ts"]):
+                surface.on_approve(body["actions"][0]["value"])
 
     @app.action("atom_reject")
     def reject(ack, body):
@@ -148,22 +149,28 @@ def main() -> None:
     def undo(ack, body):
         ack()
         if body["user"]["id"] == owner:
-            surface.on_undo(body["actions"][0]["value"])
+            with surface.working(body["message"]["ts"]):
+                surface.on_undo(body["actions"][0]["value"])
 
     @app.view("atom_reject_reason")
     def reject_reason(ack, body, view):
         ack()
         if body["user"]["id"] != owner:
             return
-        event_id = view["private_metadata"].split("|")[0]
+        event_id, _, card_ts = view["private_metadata"].split("|")
         reason = (view["state"]["values"]["reason"]["text"].get("value") or "").strip()
-        surface.on_reject(event_id, reason)
+        with surface.working(card_ts):
+            surface.on_reject(event_id, reason)
 
     @app.event("message")
     def on_message(event, say):
         if event.get("channel_type") != "im" or event.get("user") != owner or event.get("subtype"):
             return
         text = (event.get("text") or "").strip()
+        with surface.working(None if text in ("상태", "status", "도움말", "help") else event["ts"]):
+            handle_message(event, say, text)
+
+    def handle_message(event: dict, say, text: str) -> None:
         if event.get("thread_ts"):
             if not surface.on_thread_reply(event["thread_ts"], text):
                 say(text="지금 이 스레드에는 열린 질문이 없어요.", thread_ts=event["thread_ts"])

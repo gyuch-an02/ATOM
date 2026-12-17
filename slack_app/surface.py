@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any
+from contextlib import contextmanager
+from typing import Any, Iterator
 
 from .bridge import Approval, Bridge, Result, Say
 from .render import approval_blocks, approval_fallback, reject_modal, resolved_blocks, sections, to_mrkdwn, undo_blocks
@@ -100,6 +101,26 @@ class Surface:
             return []
         label = KIND.get(ev["type"], ev["type"])
         return [{"type": "context", "elements": [{"type": "mrkdwn", "text": f"{ev['ts'].replace('T', ' ')} · {label}"}]}]
+
+    @contextmanager
+    def working(self, ts: str | None) -> Iterator[None]:
+        """An eyes reaction on the user's message or the pressed card while the agent runs (10 to 30 seconds),
+        so the DM does not look stuck. Without reactions:write the run goes on, only without the mark."""
+        added = False
+        if ts:
+            try:
+                self.client.reactions_add(channel=self.channel, timestamp=ts, name="eyes")
+                added = True
+            except Exception as e:
+                log.warning("reaction not added: %s", e)
+        try:
+            yield
+        finally:
+            if added:
+                try:
+                    self.client.reactions_remove(channel=self.channel, timestamp=ts, name="eyes")
+                except Exception as e:
+                    log.warning("reaction not removed: %s", e)
 
     # ------------------------------------------------------------------ in
     def on_event(self, ev: dict[str, Any]) -> Result:

@@ -29,6 +29,14 @@ class FakeSlack:
         self.views.append(kw)
         return {"ok": True}
 
+    def reactions_add(self, **kw):
+        self.reactions = getattr(self, "reactions", []) + [("add", kw["timestamp"])]
+        return {"ok": True}
+
+    def reactions_remove(self, **kw):
+        self.reactions = getattr(self, "reactions", []) + [("remove", kw["timestamp"])]
+        return {"ok": True}
+
 
 def make(tmp_path: Path, user: str = "seo_jiwon"):
     bridge = Bridge(World(user, tmp_path / user), "scripted")
