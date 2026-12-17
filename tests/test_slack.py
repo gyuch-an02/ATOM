@@ -63,7 +63,8 @@ def test_day_plan_asks_for_approval_then_runs(tmp_path):
 
     surface.on_approve("e01")
     assert bridge.world.calendar()["day-plan"]
-    assert slack.updates and all(b["type"] != "actions" for b in slack.updates[0]["blocks"])  # buttons are gone
+    assert slack.updates and all(e["action_id"] == "atom_undo" for b in slack.updates[0]["blocks"] if b["type"] == "actions"
+                                 for e in b["elements"])  # 승인 / 거절 are gone, only 되돌리기 is left
     assert slack.posts[-1]["thread_ts"] == card["ts"]  # the result goes into the card's thread
     assert bridge.world.final_log()["e01"]["approval"] == "approved"
     surface.on_approve("e01")  # a second press does nothing

@@ -58,6 +58,7 @@ class Bridge:
         self.open_questions: dict[str, str] = {}  # event id -> the question the agent asked there
         self._replies: dict[str, int] = {}
         self._said = 0  # free-text DM messages, named m1, m2, ...
+        self._approved: dict[str, str] = {}  # event id of an approved card -> id of the event that ran the action
         self._last_run: dict[str, dict[str, Any]] = {}  # event id -> the last event that ran on its thread
         self._lock = threading.Lock()  # the world holds one current event, so one run at a time
 
@@ -121,7 +122,22 @@ class Bridge:
             if decision == "reject":
                 d["message"] = message
             res = self.agent.invoke(Command(resume={"decisions": [d]}), self._cfg(event_id))
+            if decision == "approve":
+                self._approved[event_id] = ran["id"]
             return self._result(ran["id"], res, shown_on=event_id)
+
+    def undo(self, event_id: str) -> int | None:
+        """Take back the day plan approved on `event_id`. None if it wrote no plan or was already taken back."""
+        with self._lock:
+            ran = self._approved.get(event_id)
+            n = self.world.undo_day_plan(f"plan_{ran}") if ran else None
+            if n is None:
+                return None
+            del self._approved[event_id]
+            rec = self.world.final_log().get(ran)
+            if rec:
+                self.world.log(dict(rec, undone=True, undone_at=self.world.now.strftime("%Y-%m-%dT%H:%M")))
+            return n
 
     def reply(self, event_id: str, text: str) -> Result | None:
         """The user's answer to a question the agent asked on `event_id`. None if no question is open."""

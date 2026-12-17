@@ -38,7 +38,7 @@ DecisionAuditMiddleware (after_agent)
 | 판단하는 에이전트 | `create_deep_agent(model, tools, system_prompt, middleware, interrupt_on, backend, memory)` (`proactive_agent/graph.py`) |
 | LLM 전에 규칙으로 거르기 | 커스텀 미들웨어 `EventGateMiddleware.before_model`, `@hook_config(can_jump_to=["end"])` |
 | 밖으로 나가는 행동의 승인 | `interrupt_on` → HumanInTheLoopMiddleware. 승인·거절·고쳐서 승인 |
-| 사용자 기억 | `CompositeBackend`: `/memories/`, `/outputs/` 는 디스크(`FilesystemBackend`), 나머지는 실행 상태(`StateBackend`). `memory=[index.md, preferences.md]` 로 매 실행에 기억을 불러옴 |
+| 사용자 기억 | `CompositeBackend`: `/memories/`, `/outputs/` 는 디스크(`FilesystemBackend`), 나머지는 실행 상태(`StateBackend`). `memory=[index.md, about.md, preferences.md]` 로 매 실행에 기억을 불러옴. DM에서 말한 선호는 `remember_preference` 로 같은 파일에 '직접 말함'으로 남김 |
 | 하루 끝 기억 정리 | `consolidate_memory` 도구: 그날 에피소드 파일을 쓰고, 사용자가 직접 말한 거절 이유를 '후보'에서 '확정'으로 올림 |
 | 결정 기록과 근거 검사 | `DecisionAuditMiddleware.after_agent` + `record_decision` 도구 |
 | 결정론적 점수 | `proactive_agent/scoring.py`: 집중·피로 4칸, 아이젠하워, 하루 배치, 착수 정체 위험(로지스틱), 마무리 정체 |
@@ -57,7 +57,7 @@ DecisionAuditMiddleware (after_agent)
 ## 무엇이 실제이고 무엇이 대역인가
 
 - 실제로 동작하는 것: 이벤트 한 건이 들어오면 규칙 관문 → Deep Agent(도구 호출) → 승인 대기(interrupt) → 기억 쓰기 → 결정 기록까지 이어지는 흐름. `langgraph dev` 서버와 Agent Chat UI에서 승인·거절도 실제로 눌러 볼 수 있습니다. 온보딩 문항과 채점, 점수 계산도 코드로 돕니다.
-- 대역인 것: 재생에서는 이벤트가 `data/scenarios/two_days.jsonl`에 적힌 이틀치 시나리오이고, 캘린더·메일·편집 기록도 `data/world/`의 mock 파일입니다. 실제 시각, Google Calendar, Drive에서 이벤트를 만드는 수집기는 `--live` 방식에 있지만 가짜 응답으로만 테스트했고 실제 계정으로는 아직 확인하지 않았습니다. 메일은 `--live` 방식에서 Gmail을 읽기만 하고(가짜 응답으로만 테스트), 어느 방식에서도 실제로 보내지 않습니다. `eval/report.md` 는 `google_genai:gemini-4-hydrogen` 으로 두 사용자를 한 번씩 재생한 결과입니다(한 번 재생에 두 사용자 합계 입력 약 105만 토큰, 그중 57%는 Gemini 자동 캐시, 출력 약 5.2만 토큰).
+- 대역인 것: 재생에서는 이벤트가 `data/scenarios/two_days.jsonl`에 적힌 이틀치 시나리오이고, 캘린더·메일·편집 기록도 `data/world/`의 mock 파일입니다. 실제 시각, Google Calendar, Drive에서 이벤트를 만드는 수집기는 `--live` 방식에 있지만 가짜 응답으로만 테스트했고 실제 계정으로는 아직 확인하지 않았습니다. 메일은 `--live` 방식에서 Gmail을 읽기만 하고(가짜 응답으로만 테스트), 어느 방식에서도 실제로 보내지 않습니다. `eval/report.md` 는 `google_genai:gemini-4-hydrogen` 으로 두 사용자를 한 번씩 재생한 결과입니다(한 번 재생에 두 사용자 합계 입력 약 107만 토큰, 그중 58%는 Gemini 자동 캐시, 출력 약 5.4만 토큰, 모델 호출 119번). 같은 실행의 원본 기록은 `records/runs/2026-12-17-hydrogen/` 에 있습니다.
 - 편집 신호: 착수 정체 위험은 블록에 연결된 초안 파일 하나에서 블록 시작 뒤 바뀐 글자 수만 씁니다. 창 전환, 키 입력, 화면, 다른 앱은 보지 않습니다. 실제로 붙일 때도 그 파일의 크기·수정 시각만 읽는 방식을 전제로 합니다.
 
 ## 설치
@@ -69,7 +69,7 @@ pip install -r requirements.txt
 cp .env.example .env      # 모델과 API 키를 채움
 ```
 
-모델은 `PROACTIVE_MODEL` 또는 `--model` 로 고릅니다. `init_chat_model` 이 아는 문자열이면 됩니다. 기본값은 `anthropic:claude-sonnet-5-5` 입니다.
+모델은 `PROACTIVE_MODEL` 또는 `--model` 로 고릅니다. `init_chat_model` 이 아는 문자열이면 됩니다. 기본값은 `google_genai:gemini-4-hydrogen` 이고 `GOOGLE_API_KEY` 가 필요합니다. 키 없이 흐름만 보려면 `--model scripted` (아래 '테스트용 대역 모델')를 씁니다.
 
 ## 실행
 
@@ -79,7 +79,10 @@ cp .env.example .env      # 모델과 API 키를 채움
 python -m replay.run --user seo_jiwon
 python -m replay.run --user jeong_woojin
 python -m eval.run_eval          # eval/report.md 를 씀
+python -m eval.records --runs outputs   # records/ 에 사례별 실행 기록을 씀
 ```
+
+제출한 실행 기록은 `records/` 에 있습니다. `records/runs/<날짜>-hydrogen/<사용자>/` 에 실제 모델 재생의 `decision_log.jsonl`, 캘린더, 기억, 초안이 그대로 있고, `records/*.md` 는 그중 일곱 사례(승인 뒤 적용, 질문, 거절과 그 뒤의 변화, 보류와 해제, 규칙 침묵, 판단 침묵, 개인 시간)를 입력, 근거, 도구 호출, 결과 순서로 풀어 쓴 것입니다.
 
 승인과 거절도 시나리오 안의 이벤트(`user.decision`)라서 누가 눌러도 같은 결과가 나옵니다. 사용자의 답(`user.reply`)은 그 질문을 던진 스레드로 들어가고, 열린 질문이 없으면 건너뜁니다(skip). 결과는 `outputs/<사용자>/` 에 남습니다.
 
@@ -133,7 +136,12 @@ python -m replay.seed_server --url http://127.0.0.1:2024 --until e07 --leave-pen
 python -m slack_app.run --user seo_jiwon
 ```
 
-ATOM이 Slack DM으로 먼저 말을 걸고, 캘린더 쓰기·메일·공유는 DM의 승인 / 거절 버튼으로 통제합니다. 위 명령은 재생과 같은 시나리오 파일과 mock 캘린더를 씁니다.
+ATOM이 Slack DM으로 먼저 말을 걸고, 캘린더 쓰기·메일·공유는 DM의 승인 / 거절 버튼으로 통제합니다. 승인한 하루 배치는 카드의 되돌리기 버튼으로 승인 전 상태로 돌릴 수 있습니다. 위 명령은 재생과 같은 시나리오 파일과 mock 캘린더를 씁니다.
+
+- `다음`: 시나리오의 다음 이벤트를 진행합니다. 침묵이나 보류였으면 그 판단과 이유를 한 줄로 보여 줍니다.
+- 질문에는 그 메시지의 스레드에 답합니다.
+- 그 밖에 DM에 쓴 말은 그 시나리오 시각에 보낸 말로 기록되고 ATOM이 답합니다. "장비 현황은 냈어요"라고 쓰면 이후 그 제출 알림은 이미 처리한 일로 걸러지고, "앞으로 행정 메일은 오후에 몰아서 알려 주세요"처럼 선호를 말하면 기억에 남아 다음 이벤트부터 반영됩니다.
+- 에이전트가 만든 초안(`/outputs/…`)은 DM에서 열 수 없으므로 그 메시지의 스레드에 내용을 붙입니다.
 
 ```bash
 python -m slack_app.run --live --user me
@@ -151,7 +159,7 @@ python -m pytest -q
 
 `--model scripted` 는 API 키 없이 파이프라인을 확인하는 테스트 대역입니다(`proactive_agent/testing/scripted_model.py`). 이벤트 종류별로 그럴듯한 도구 호출을 내고, 실제 도구 결과에 따라 갈라집니다. 그래서 규칙 관문, 도구, 승인 중단과 재개, 기억 쓰기, 결정 로그는 진짜로 돕니다. 하지만 판단 자체는 미리 적어 둔 것이므로 에이전트 성능이 아닙니다. 결정 로그와 평가 보고서에 `scripted-test-double` 로 표시되며, 제출할 결과는 실제 모델로 돌려야 합니다.
 
-현재 저장소의 `eval/report.md` 와 `ui/captures/` 는 이 대역 모델로 만든 것입니다.
+`ui/captures/` 는 이 대역 모델로 만든 것입니다. `eval/report.md` 와 `records/` 는 Gemini 4 Hydrogen 재생 결과입니다.
 
 ## 시나리오와 기대 결정
 
@@ -210,7 +218,8 @@ tests/
 
 - 실제 모델 결과는 Gemini 4 Hydrogen 한 번 재생(N=1)입니다. 같은 모델이라도 결정이 달라질 수 있어, 반복 재생으로 일치율의 구간을 내는 일은 아직 하지 않았습니다.
 - 경계 이벤트(일정 끝남, 업무 시작, 수면 보호 끝)는 시나리오에 손으로 넣었습니다. `--live` 수집기는 아직 경계 이벤트를 만들지 않으므로, 실시간 방식에서는 보류한 항목이 다시 나오지 않습니다.
-- 'DM에서 이미 했다고 말함' 확인은 `data/world/conversation.jsonl` 을 읽습니다. Slack DM 기록을 실제로 읽어 오는 연결은 아직 없습니다.
+- 'DM에서 이미 했다고 말함' 확인은 `data/world/conversation.jsonl` 을 읽고, Slack 시나리오 방식에서는 사용자가 DM에 쓴 말이 거기에 더해집니다. `--live` 방식은 아직 이 기록을 쓰지 않습니다.
+- 되돌리기는 시나리오 방식의 하루 배치에만 있습니다. 보낸 메일과 공유는 되돌리지 않고(mock이라도 '보냄'으로 둠), `--live` 방식의 배치도 아직 되돌리지 못합니다.
 - 상태 지도(시간대별 집중·피로)는 페르소나마다 표본 하나, 새 사용자는 크로노타입으로 만든 사전값입니다. PRD의 2주 보정은 들어 있지 않습니다.
 - 성향 문항은 PRD에서 새로 쓴 문항이라 심리측정 검증을 거치지 않았습니다. 점수는 배치와 개입을 고르는 데만 씁니다.
 - 과제 평가 문항(T1–T4)과 순간 상태 문항은 온보딩에 넣지 않았습니다. 과제의 중요도와 유형은 mock 데이터에 들어 있습니다.

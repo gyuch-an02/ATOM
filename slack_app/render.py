@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from .bridge import Approval
@@ -11,6 +12,34 @@ LABEL = {"write_calendar": "하루 배치 캘린더에 쓰기", "send_email": "�
 
 def _section(text: str) -> dict[str, Any]:
     return {"type": "section", "text": {"type": "mrkdwn", "text": text[:2900]}}
+
+
+ZWSP = "\N{ZERO WIDTH SPACE}"
+
+
+def to_mrkdwn(text: str) -> str:
+    """Model markdown to Slack mrkdwn: **bold** and headings become *bold*, [text](url) becomes <url|text>.
+    Zero-width spaces let the bold close before a Korean particle (Slack only formats at word edges)."""
+    text = re.sub(r"\*\*(.+?)\*\*", lambda m: f"{ZWSP}*{m.group(1)}*{ZWSP}", text)
+    text = re.sub(r"^#{1,6}\s*(.+)$", r"*\1*", text, flags=re.M)
+    return re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r"<\2|\1>", text)
+
+
+def sections(text: str, size: int = 2900) -> list[dict[str, Any]]:
+    """Section blocks split at paragraphs, so a long message is not cut at Slack's 3,000-character limit."""
+    chunks: list[str] = []
+    cur = ""
+    for para in text.split("\n\n"):
+        if cur and len(cur) + 2 + len(para) > size:
+            chunks.append(cur)
+            cur = ""
+        cur = f"{cur}\n\n{para}" if cur else para
+        while len(cur) > size:
+            chunks.append(cur[:size])
+            cur = cur[size:]
+    if cur:
+        chunks.append(cur)
+    return [_section(c) for c in chunks]
 
 
 def _action_text(a: dict[str, Any]) -> str:
@@ -52,6 +81,11 @@ def approval_blocks(a: Approval) -> list[dict[str, Any]]:
 
 def approval_fallback(a: Approval) -> str:
     return "승인 요청: " + ", ".join(LABEL.get(x["name"], x["name"]) for x in a.actions)
+
+
+def undo_blocks(event_id: str) -> list[dict[str, Any]]:
+    return [{"type": "actions", "block_id": f"undo:{event_id}", "elements": [
+        {"type": "button", "action_id": "atom_undo", "value": event_id, "text": {"type": "plain_text", "text": "되돌리기"}}]}]
 
 
 def resolved_blocks(a_blocks: list[dict[str, Any]], outcome: str) -> list[dict[str, Any]]:

@@ -1,0 +1,20 @@
+{
+  "plan_e01": [],
+  "plan_e07": [
+    {
+      "id": "dp_20261221_plan_e01_02",
+      "date": "2026-12-21",
+      "start": "17:00",
+      "end": "18:00",
+      "title": "산책이나 취미",
+      "task_id": null,
+      "private": {
+        "agent": "proactive",
+        "plan_id": "plan_e01",
+        "block_id": "b02",
+        "cell": "여가"
+      }
+    }
+  ],
+  "plan_e11": []
+}

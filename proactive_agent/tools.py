@@ -175,6 +175,22 @@ def make_tools(world: World) -> list[StructuredTool]:
         return _j({"episode_file": f"/memories/episodes/{date}.md", "events": len(final), "promoted_to_confirmed": promoted,
                    "evidence_ids": [f"/memories/episodes/{date}.md", "/memories/preferences.md"]})
 
+    def remember_preference(text: str) -> str:
+        """Keep a preference the user stated in the DM about how ATOM should work (when or how to tell them,
+        what not to do) in /memories/preferences.md, marked as said directly. Applies from the next event on."""
+        ev = world.current_event or {}
+        pref = world.memories_dir / "preferences.md"
+        body = pref.read_text(encoding="utf-8").rstrip("\n")
+        head = "## DM에서 말한 선호"
+        if head not in body:  # before the rejection history, which the audit appends at the end of the file
+            body = body.replace("## 거절 이력", f"{head}\n\n## 거절 이력") if "## 거절 이력" in body else f"{body}\n\n{head}"
+        line = f"- {text.strip()} | 출처: {ev.get('id', 'DM')} DM | 확인: {world.today()} | 종류: 직접 말함 | 상태: 확정"
+        end = body.find("\n## ", body.index(head) + len(head))
+        end = len(body) if end < 0 else end
+        body = body[:end].rstrip("\n") + "\n" + line + body[end:]
+        pref.write_text(body + "\n", encoding="utf-8")
+        return _j({"saved": line, "evidence_ids": ["/memories/preferences.md"]})
+
     # ------------------------------------------------------------------ gated (approval first)
     def write_calendar(date: str, blocks: list[dict[str, Any]]) -> str:
         """Write the day plan into the agent's own 'day-plan' calendar (never the user's primary calendar).
@@ -203,5 +219,5 @@ def make_tools(world: World) -> list[StructuredTool]:
 
     fns = [read_calendar, read_tasks, read_task, read_message, read_activity, read_state,
            plan_day, assess_stall, assess_completion, check_state_fit, classify_message, add_to_batch_slot,
-           consolidate_memory, write_calendar, send_email, share_file, record_decision]
+           consolidate_memory, remember_preference, write_calendar, send_email, share_file, record_decision]
     return [StructuredTool.from_function(f) for f in fns]

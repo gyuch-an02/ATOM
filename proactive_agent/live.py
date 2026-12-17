@@ -90,6 +90,9 @@ class LiveWorld(World):
             self._cal = (time.monotonic(), cal)
             return cal
 
+    def undo_day_plan(self, plan_id: str) -> int | None:
+        return None  # shortcut: live mode cannot take back a written plan yet, add when live mode is submitted
+
     def write_day_plan(self, date: str, blocks: list[dict[str, Any]], plan_id: str) -> list[str]:
         """Same rules as the mock: only the ATOM calendar, what already happened today stays."""
         with self._lock:

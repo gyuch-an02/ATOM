@@ -11,12 +11,14 @@ the user answers a question by replying in that thread. Silent and hold decision
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from .bridge import Approval, Bridge, Result, Say
-from .render import approval_blocks, approval_fallback, reject_modal, resolved_blocks
+from .render import approval_blocks, approval_fallback, reject_modal, resolved_blocks, sections, to_mrkdwn, undo_blocks
 
 log = logging.getLogger("atom.slack")
+OUTPUT_RE = re.compile(r"/outputs/[\w./-]+\.md")
 
 KIND = {"day.start": "하루 시작", "day.end": "하루 마무리", "block.upcoming": "블록 직전", "activity.stall": "착수 정체 감지",
         "message.received": "메일 도착", "state.checkin": "상태 체크", "deadline.changed": "마감 변경",
@@ -30,6 +32,8 @@ class Surface:
         self.root_ts: dict[str, str] = {}      # event id -> ts of its top-level message
         self.event_of_ts: dict[str, str] = {}  # ts of a top-level message -> event id
         self.cards: dict[str, tuple[str, list[dict[str, Any]]]] = {}  # event id -> (ts, blocks) of the open approval card
+        self.card_tools: dict[str, list[str]] = {}  # event id -> gated tools on its open card
+        self.applied: dict[str, tuple[str, list[dict[str, Any]]]] = {}  # event id -> (ts, blocks) of an approved plan card
 
     # ------------------------------------------------------------------ out
     def _post(self, event_id: str, text: str, blocks: list[dict[str, Any]] | None = None) -> str:
@@ -73,12 +77,22 @@ class Surface:
                 blocks = self._header(o.event_id) + approval_blocks(o)
                 ts = self._post(o.event_id, approval_fallback(o), blocks)
                 self.cards[o.event_id] = (ts, blocks)
+                self.card_tools[o.event_id] = [a["name"] for a in o.actions]
             elif isinstance(o, Say):
                 tail = "\n_이 메시지의 스레드에 답해 주세요._" if o.decision == "ask" else ""
                 first = o.event_id not in self.root_ts
-                text = o.text + tail
-                blocks = (self._header(o.event_id) + [{"type": "section", "text": {"type": "mrkdwn", "text": text[:2900]}}]) if first else None
+                text = to_mrkdwn(o.text) + tail
+                blocks = (self._header(o.event_id) + sections(text)) if first else (sections(text) if len(text) > 2900 else None)
                 self._post(o.event_id, text, blocks)
+                self._attach_outputs(o.event_id, o.text)
+
+    def _attach_outputs(self, event_id: str, text: str) -> None:
+        """A draft the agent wrote is a path nobody can open from a DM, so its content goes into the thread."""
+        root = self.bridge.world.outputs_dir.resolve()
+        for path in dict.fromkeys(OUTPUT_RE.findall(text)):
+            f = (root / path[len("/outputs/"):]).resolve()
+            if f.is_file() and f.is_relative_to(root):
+                self._post(event_id, path, sections(f"`{path}`\n\n" + to_mrkdwn(f.read_text(encoding="utf-8"))))
 
     def _header(self, event_id: str) -> list[dict[str, Any]]:
         ev = self.bridge.events.get(event_id)
@@ -110,13 +124,29 @@ class Surface:
     def _decide(self, event_id: str, decision: str, message: str, outcome: str) -> None:
         r = self.bridge.decide(event_id, decision, message)
         card = self.cards.pop(event_id, None)
+        tools = self.card_tools.pop(event_id, [])
         if r is None:
             log.info("%s: nothing waiting for a decision", event_id)
             return
         if card:
             ts, blocks = card
-            self.client.chat_update(channel=self.channel, ts=ts, text=outcome, blocks=resolved_blocks(blocks, outcome))
+            done = resolved_blocks(blocks, outcome)
+            if decision == "approve" and "write_calendar" in tools:  # a written plan can be taken back
+                self.applied[event_id] = (ts, done)
+                done = done + undo_blocks(event_id)
+            self.client.chat_update(channel=self.channel, ts=ts, text=outcome, blocks=done)
         self.show(r)
+
+    def on_undo(self, event_id: str) -> None:
+        n = self.bridge.undo(event_id)
+        card = self.applied.pop(event_id, None)
+        if n is None:
+            self._post(event_id, "_되돌릴 배치가 없습니다. 이미 되돌렸거나 이미 지난 칸입니다._")
+            return
+        outcome = "되돌림: 하루 배치 캘린더를 이 승인 전으로 돌렸습니다" + (f" (이전 칸 {n}개 복원)" if n else "")
+        if card:
+            ts, blocks = card
+            self.client.chat_update(channel=self.channel, ts=ts, text=outcome, blocks=resolved_blocks(blocks, outcome))
 
     def on_thread_reply(self, thread_ts: str, text: str) -> bool:
         """A user message in the thread of an event. True if it answered an open question."""

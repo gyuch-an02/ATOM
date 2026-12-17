@@ -98,6 +98,7 @@ class World:
         self.outbox_path = self.run_dir / "outbox.json"
         self.shared_path = self.run_dir / "shared.json"
         self.holds_path = self.run_dir / "holds.json"
+        self.undo_path = self.run_dir / "plan_undo.json"  # plan id -> the agent blocks that plan replaced
 
     # ------------------------------------------------------------------ io
     @staticmethod
@@ -171,9 +172,34 @@ class World:
                     return e["end"] <= past  # what already happened today stays on the record
                 return not any(n["date"] == e["date"] and e["start"] < n["end"] and n["start"] < e["end"] for n in new)
 
+            replaced = [e for e in cal["day-plan"] if not stays(e)]
             cal["day-plan"] = [e for e in cal["day-plan"] if stays(e)] + new
             self._write_json(self.calendar_path, cal)
+            undo = self._read_json(self.undo_path, {})
+            undo[plan_id] = replaced
+            self._write_json(self.undo_path, undo)
             return [n["id"] for n in new]
+
+    def undo_day_plan(self, plan_id: str) -> int | None:
+        """Take back an approved plan: drop its blocks that have not ended and put back the blocks it replaced
+        that are still ahead. What already happened stays on the record. None if there is nothing to take back."""
+        with self._lock:
+            undo = self._read_json(self.undo_path, {})
+            if plan_id not in undo:
+                return None
+            now_d, now_t = self.today(), self.now.strftime("%H:%M")
+
+            def ahead(e: dict[str, Any]) -> bool:
+                return e["date"] > now_d or (e["date"] == now_d and e["end"] > now_t)
+
+            cal = self.calendar()
+            kept = [e for e in cal["day-plan"] if not (e.get("private", {}).get("plan_id") == plan_id and ahead(e))]
+            back = [e for e in undo.pop(plan_id) if ahead(e)
+                    and not any(k["date"] == e["date"] and e["start"] < k["end"] and k["start"] < e["end"] for k in kept)]
+            cal["day-plan"] = kept + back
+            self._write_json(self.calendar_path, cal)
+            self._write_json(self.undo_path, undo)
+            return len(back)
 
     # ------------------------------------------------------------------ tasks, inbox, activity, state
     def visible_tasks(self) -> list[dict[str, Any]]:

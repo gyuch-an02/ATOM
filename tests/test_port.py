@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from proactive_agent.middleware import run_gates
+from proactive_agent.middleware import delivered_today, run_gates
 from proactive_agent.tools import make_tools
 from proactive_agent.world import World, content_key, parse_ts
 from slack_app.bridge import Bridge
@@ -162,3 +162,50 @@ def test_free_text_in_the_dm_is_answered_and_counts_as_already_handled(tmp_path)
     assert slack.posts[-1]["text"] and bridge.world.final_log()["m1"]["decision"] == "act"
     r = surface.on_event(ev("r1", "2026-12-22T14:30", "reminder.due", task_id="t_admin"))
     assert r.gate == "handled"
+
+
+def test_slack_text_is_mrkdwn_and_long_text_is_not_cut():
+    from slack_app.render import sections, to_mrkdwn
+    assert "*학위논문*" in to_mrkdwn("**학위논문**을 두었어요") and "**" not in to_mrkdwn("**학위논문**을")
+    blocks = sections("가" * 2000 + "\n\n" + "나" * 2000)
+    assert len(blocks) == 2 and sum(len(b["text"]["text"]) for b in blocks) == 4000
+
+
+def test_a_draft_named_in_a_message_is_posted_in_its_thread(tmp_path):
+    from tests.test_slack import EVENTS, make, play
+    bridge, slack, surface = make(tmp_path)
+    play(surface, "e02")
+    root = surface.root_ts["e02"]
+    attached = [p for p in slack.posts if p.get("thread_ts") == root and p["text"].startswith("/outputs/")]
+    assert attached and "blocks" in attached[0]
+
+
+def test_an_approved_plan_can_be_taken_back(tmp_path):
+    from tests.test_slack import EVENTS, make
+    bridge, slack, surface = make(tmp_path)
+    surface.on_event(EVENTS["e01"])
+    surface.on_approve("e01")
+    assert any(e["private"]["plan_id"] == "plan_e01" for e in bridge.world.calendar()["day-plan"])
+    assert slack.updates[-1]["blocks"][-1]["elements"][0]["action_id"] == "atom_undo"
+    surface.on_undo("e01")
+    assert not any(e["private"]["plan_id"] == "plan_e01" for e in bridge.world.calendar()["day-plan"])
+    assert bridge.world.final_log()["e01"]["undone"] is True
+    assert "atom_undo" not in str(slack.updates[-1]["blocks"])
+    surface.on_undo("e01")  # a second press changes nothing
+    assert slack.posts[-1]["text"].startswith("_되돌릴")
+
+
+def test_a_preference_said_in_the_dm_is_kept_as_said_directly(tmp_path):
+    from tests.test_slack import make
+    bridge, slack, surface = make(tmp_path)
+    surface.on_user_message("앞으로 행정 메일은 오후 네 시에 몰아서 알려 주세요")
+    text = (bridge.world.memories_dir / "preferences.md").read_text(encoding="utf-8")
+    head, rest = text.split("## DM에서 말한 선호", 1)
+    assert "오후 네 시에 몰아서" in rest.split("## 거절 이력")[0] and "종류: 직접 말함 | 상태: 확정" in rest
+
+
+def test_answers_to_the_user_do_not_count_toward_the_daily_cap(tmp_path):
+    w = at(World("jeong_woojin", tmp_path / "j"), "2026-12-21T09:00")
+    for i in range(8):
+        w.log({"event_id": f"m{i}", "event_type": "user.message", "ts": "2026-12-21T09:00", "decision": "act", "message": "네"})
+    assert delivered_today(w) == 0

@@ -4,7 +4,7 @@ __pycache__/
 .env
 .env.*
 !.env.example
-outputs/
+/outputs/
 .langgraph_api/
 .pytest_cache/
 *.egg-info/

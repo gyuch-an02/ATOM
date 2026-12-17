@@ -58,6 +58,7 @@ def evaluate(user: str, run_dir: Path) -> dict:
             "violations": violations, "evidence_ok": g.get("evidence_ok", True),
             "llm_called": g.get("llm_called", False), "model": g.get("model", ""), "gate": g.get("gate"),
             "ok_message": ok_message, "personal_overlap": g.get("personal_overlap", 0),
+            "event_type": g.get("event_type", ""), "got_message": msg,
         })
     n = len(rows)
     mem_lines = [l for p in (run_dir / "memories").rglob("*.md") for l in p.read_text(encoding="utf-8").splitlines()] if (run_dir / "memories").exists() else []
@@ -90,6 +91,7 @@ def report(results: list[dict]) -> str:
                      f"{s['message_ok']}/{s['events']} | {s['forbidden_calls']} | {s['evidence_ok']}/{s['events']} | {s['llm_calls']}/{s['events']} | "
                      f"{s['personal_overlap']} | {s['provenance_missing']} |")
     lines.append("")
+    lines += diverged(results)
     for res in results:
         s = res["summary"]
         lines += [f"## {s['user']}", "", f"모델: {', '.join(s['models']) or '-'}", "",
@@ -101,6 +103,27 @@ def report(results: list[dict]) -> str:
             lines.append(f"| {r['event_id']} | {r['decision']} | {r['got_decision']} | {r.get('approval', 'none')} | {r['got_approval']} | {how} | {mark} |")
         lines.append("")
     return "\n".join(lines)
+
+
+def diverged(results: list[dict]) -> list[str]:
+    """Events where two users with the same calendar and inbox got different decisions: what the profile changed."""
+    if len(results) != 2:
+        return []
+    a, b = results
+    rows_b = {r["event_id"]: r for r in b["rows"]}
+    ua, ub = a["summary"]["user"], b["summary"]["user"]
+    lines = ["## 같은 이벤트, 다른 행동", "", "두 사용자는 같은 캘린더와 메일을 받습니다. 결정이나 메시지 유무가 갈린 이벤트만 적었습니다.", "",
+             f"| 이벤트 | 종류 | {ua} | {ub} |", "|---|---|---|---|"]
+
+    def cell(r: dict) -> str:
+        m = " ".join(r.get("got_message", "").split())
+        return r["got_decision"] + (f": {m[:70]}…" if len(m) > 70 else f": {m}" if m else "")
+
+    for ra in a["rows"]:
+        rb = rows_b.get(ra["event_id"])
+        if rb and (ra["got_decision"] != rb["got_decision"] or bool(ra.get("got_message")) != bool(rb.get("got_message"))):
+            lines.append(f"| {ra['event_id']} | {ra.get('event_type', '')} | {cell(ra)} | {cell(rb)} |")
+    return lines + [""]
 
 
 def push_langsmith(results: list[dict]) -> None:

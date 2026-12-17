@@ -61,9 +61,15 @@ def protected_until(world: World, ev: dict[str, Any]) -> tuple[str, str] | None:
     return None
 
 
+def _short(v: Any, n: int = 300) -> str:
+    s = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+    return s if len(s) <= n else s[:n] + "…"
+
+
 def delivered_today(world: World) -> int:
     return sum(1 for r in world.final_log().values()
                if r.get("ts", "")[:10] == world.today() and r.get("decision") in ("act", "ask")
+               and r.get("event_type") not in ("user.message", "user.reply")  # answers to the user are not interruptions
                and (r.get("message") or "").strip() and r.get("delivered") is not False)
 
 
@@ -234,5 +240,7 @@ class DecisionAuditMiddleware(AgentMiddleware):
             "gate": None, "llm_called": True, "tools": [tc["name"] for tc in calls], "gated": [tc["name"] for tc in gated],
             "message": text, "model": self.world.model_name, "memory_fallback": memory_fallback, "usage": usage,
             "personal_overlap": overlap,
+            "calls": [{"name": tc["name"], "args": _short(tc["args"]),
+                       "result": _short(results[tc["id"]].content) if tc["id"] in results else None} for tc in calls],
         })
         return None

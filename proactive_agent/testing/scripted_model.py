@@ -115,7 +115,7 @@ class ScriptedTestModel(BaseChatModel):
                 body = f"# {task['title']} 뼈대\n\n## 이 블록에서 할 일\n- Figure 아래에 관찰한 사실 세 줄\n\n## 절 구성\n1. 결과 개요\n2. 조건별 관찰\n3. 다음 절로 넘길 질문\n"
                 return AIMessage(content="", tool_calls=[_tc("write_file", {"file_path": path, "content": body})])
             return finish("act", "블록 직전에 뼈대를 미리 준비", [ev["id"], tid, path],
-                          f"{p['start']} 블록용 뼈대를 열어 두었습니다." if self._short() else f"{p['start']}에 시작할 블록의 뼈대를 drafts 폴더에 준비해 두었습니다. 첫 행동만 적어 두었어요.")
+                          f"{p['start']} 블록용 뼈대를 열어 두었습니다." if self._short() else f"{p['start']}에 시작할 블록의 뼈대를 `{path}`에 준비해 두었습니다. 첫 행동만 적어 두었어요.")
 
         if t == "activity.stall":
             tid = p["task_id"]
@@ -231,6 +231,8 @@ class ScriptedTestModel(BaseChatModel):
                           f"{task['title']}: {task['due'][11:16]}까지입니다. 어젯밤 알림이라 지금 전합니다.")
 
         if t == "user.message":
+            if "앞으로" in ev["payload"]["text"] and "remember_preference" not in R:
+                return AIMessage(content="", tool_calls=[_tc("remember_preference", {"text": ev["payload"]["text"]})])
             return finish("act", "사용자가 DM에 쓴 말을 확인", [ev["id"]], "알겠습니다. 적어 둘게요.")
 
         if t == "day.end":

@@ -43,7 +43,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--user", default="seo_jiwon")
     ap.add_argument("--scenario", default=str(ROOT / "data" / "scenarios" / "two_days.jsonl"))
-    ap.add_argument("--model", default=None, help="e.g. anthropic:claude-sonnet-5-5, openai:gpt-5, or scripted")
+    ap.add_argument("--model", default=None, help="default google_genai:gemini-4-hydrogen; e.g. anthropic:claude-sonnet-5-5, or scripted")
     ap.add_argument("--out", default=None)
     ap.add_argument("--keep", action="store_true", help="keep an existing run directory instead of starting fresh")
     args = ap.parse_args()

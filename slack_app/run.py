@@ -42,7 +42,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--user", default=None, help="sample user (default: PROACTIVE_USER or seo_jiwon)")
     ap.add_argument("--scenario", default=str(ROOT / "data" / "scenarios" / "two_days.jsonl"))
-    ap.add_argument("--model", default=None, help="e.g. anthropic:claude-sonnet-5-5, or scripted")
+    ap.add_argument("--model", default=None, help="default google_genai:gemini-4-hydrogen; or scripted")
     ap.add_argument("--pace", type=float, default=0, help="seconds between events; 0 = wait for '다음'")
     ap.add_argument("--keep", action="store_true", help="keep the previous run directory")
     ap.add_argument("--live", action="store_true", help="real clock, Google Calendar and Drive instead of the scenario")
@@ -122,8 +122,8 @@ def main() -> None:
         if surface.root_ts.get(ev["id"]):
             return
         r = world.final_log().get(ev["id"], {})
-        word = {"silent": "침묵", "hold": "보류"}.get(r.get("decision"), r.get("decision", "?"))
-        say(text=f"_({ev['ts'].replace('T', ' ')} {ev['type']}: {word}. {r.get('reason', '')})_")
+        word = {"silent": "침묵", "hold": "보류"}.get(r.get("decision"), "처리함, 보낼 말 없음")  # act with no message: day.end tidies memory only
+        say(text=f"_({ev['ts'].replace('T', ' ')} {KIND.get(ev['type'], ev['type'])}: {word}. {r.get('reason', '')})_")
 
     def status() -> str:
         waiting = [k for k, v in bridge.pending.items() if v]
@@ -143,6 +143,12 @@ def main() -> None:
         if body["user"]["id"] == owner:
             surface.on_reject_click(body["actions"][0]["value"], body["trigger_id"],
                                     body["channel"]["id"], body["message"]["ts"])
+
+    @app.action("atom_undo")
+    def undo(ack, body):
+        ack()
+        if body["user"]["id"] == owner:
+            surface.on_undo(body["actions"][0]["value"])
 
     @app.view("atom_reject_reason")
     def reject_reason(ack, body, view):
