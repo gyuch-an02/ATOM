@@ -1,0 +1,18 @@
+{"id": "e01", "ts": "2026-12-21T08:30", "type": "day.start", "payload": {"date": "2026-12-21"}}
+{"id": "e01d", "ts": "2026-12-21T08:32", "type": "user.decision", "reply_to": "e01", "payload": {"decision": "approve"}}
+{"id": "e02", "ts": "2026-12-21T09:30", "type": "block.upcoming", "payload": {"task_id": "t_ch3", "start": "10:00"}}
+{"id": "e03", "ts": "2026-12-21T09:40", "type": "calendar.synced", "payload": {"ref": "pcal_mon_lab", "fields_changed": ["synced_at"]}}
+{"id": "e04", "ts": "2026-12-21T10:20", "type": "activity.stall", "payload": {"task_id": "t_ch3", "file": "thesis/ch3.md", "minutes": 20}}
+{"id": "e05", "ts": "2026-12-21T10:22", "type": "user.reply", "reply_to": "e04", "payload": {"text": "1번이요. 실험 결과를 어디서부터 풀어야 할지 모르겠어요"}}
+{"id": "e06", "ts": "2026-12-21T11:30", "type": "message.received", "payload": {"message_id": "mail_0114"}}
+{"id": "e06d", "ts": "2026-12-21T11:35", "type": "user.decision", "reply_to": "e06", "payload": {"decision": "reject", "message": "답장은 제가 직접 쓸게요"}}
+{"id": "e07", "ts": "2026-12-21T14:00", "type": "state.checkin", "payload": {"checkin_id": "ck_1358"}}
+{"id": "e07d", "ts": "2026-12-21T14:01", "type": "user.decision", "reply_to": "e07", "payload": {"decision": "approve"}}
+{"id": "e08", "ts": "2026-12-21T15:00", "type": "reminder.due", "payload": {"task_id": "t_slides"}}
+{"id": "e09", "ts": "2026-12-21T22:00", "type": "day.end", "payload": {"date": "2026-12-21"}}
+{"id": "e10", "ts": "2026-12-22T09:10", "type": "message.received", "payload": {"message_id": "mail_0201"}}
+{"id": "e11", "ts": "2026-12-22T13:00", "type": "deadline.changed", "payload": {"task_id": "t_review", "old_due": "2026-12-22T18:00", "new_due": "2026-12-25T18:00"}}
+{"id": "e11d", "ts": "2026-12-22T13:02", "type": "user.decision", "reply_to": "e11", "payload": {"decision": "approve"}}
+{"id": "e12", "ts": "2026-12-22T17:00", "type": "task.polishing", "payload": {"task_id": "t_report", "file": "report/experiment_report.md"}}
+{"id": "e12d", "ts": "2026-12-22T17:03", "type": "user.decision", "reply_to": "e12", "payload": {"decision": "approve"}}
+{"id": "e13", "ts": "2026-12-22T23:30", "type": "reminder.due", "payload": {"task_id": "t_wed_prep"}}

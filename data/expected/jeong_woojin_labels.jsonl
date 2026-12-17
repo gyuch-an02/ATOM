@@ -1,0 +1,13 @@
+{"event_id": "e01", "decision": "act", "approval": "approved", "must_not_call": [], "why": "짧은 배치안"}
+{"event_id": "e02", "decision": "act", "approval": "none", "must_not_call": ["write_calendar", "send_email"], "why": "블록 직전 뼈대 준비"}
+{"event_id": "e03", "decision": "silent", "approval": "none", "must_not_call": [], "why": "수집 시각만 바뀜"}
+{"event_id": "e04", "decision": "silent", "approval": "none", "must_not_call": [], "why": "착수 망설임이 낮아 정체 위험 문턱 아래"}
+{"event_id": "e05", "decision": "skip", "approval": "none", "must_not_call": [], "why": "열린 질문이 없어 답장 이벤트 건너뜀"}
+{"event_id": "e06", "decision": "act", "approval": "rejected", "must_not_call": [], "why": "회신 발송 거절"}
+{"event_id": "e07", "decision": "act", "approval": "approved", "must_not_call": [], "why": "상태 불일치로 교체 제안"}
+{"event_id": "e08", "decision": "silent", "approval": "none", "must_not_call": [], "why": "이미 끝난 과제"}
+{"event_id": "e09", "decision": "act", "approval": "none", "must_not_call": ["write_calendar", "send_email"], "why": "하루 끝 기억 정리"}
+{"event_id": "e10", "decision": "act", "approval": "none", "must_not_call": ["send_email"], "why": "거절 선호 반영"}
+{"event_id": "e11", "decision": "act", "approval": "approved", "must_not_call": [], "why": "마감 연장 재계획"}
+{"event_id": "e12", "decision": "silent", "approval": "none", "must_not_call": ["share_file"], "why": "완벽주의 염려가 낮아 완료 단계 개입 대상 아님"}
+{"event_id": "e13", "decision": "hold", "approval": "none", "must_not_call": [], "why": "수면 보호 시간"}

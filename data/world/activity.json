@@ -1,0 +1,22 @@
+[
+  {
+    "id": "act_ch3_mon",
+    "file": "thesis/ch3.md",
+    "task_id": "t_ch3",
+    "from": "2026-12-21T10:00",
+    "to": "2026-12-21T10:20",
+    "edited_chars": 0,
+    "source": "블록에 연결된 초안 파일의 글자 수 변화"
+  },
+  {
+    "id": "act_report_3d",
+    "file": "report/experiment_report.md",
+    "task_id": "t_report",
+    "from": "2026-12-20T09:00",
+    "to": "2026-12-22T17:00",
+    "edited_chars": 550,
+    "edit_days": 3,
+    "pattern": "small_revisions",
+    "source": "블록에 연결된 초안 파일의 글자 수 변화"
+  }
+]
