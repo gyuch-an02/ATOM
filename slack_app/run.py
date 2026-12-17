@@ -101,21 +101,23 @@ def main() -> None:
     cursor = {"i": sum(1 for e in queue if e["id"] in done)}  # --keep resumes after the last event that ran
     feed_lock = threading.Lock()
 
-    def run_event(ev: dict) -> None:
+    def run_event(ev: dict) -> bool:
         try:
             surface.on_event(ev)
+            return True
         except Exception:
             log.exception("event %s failed", ev["id"])  # details stay in the log, not in the DM
             app.client.chat_postMessage(channel=channel, text=f"_{KIND.get(ev['type'], ev['type'])} 처리 중 오류가 나서 건너뛰었습니다. 자세한 내용은 실행 로그에 남겼습니다._")
+            return False
 
-    def play_next() -> bool:
+    def play_next() -> bool | None:
+        """None when the scenario is over, else whether the event ran without an error."""
         with feed_lock:
             if cursor["i"] >= len(queue):
-                return False
+                return None
             ev = queue[cursor["i"]]
             cursor["i"] += 1
-        run_event(ev)
-        return True
+        return run_event(ev)
 
     def explain_quiet(ev: dict, say) -> None:
         """ATOM itself says nothing on silent or hold; this line only answers a command the user typed."""
@@ -135,8 +137,7 @@ def main() -> None:
     def approve(ack, body):
         ack()
         if body["user"]["id"] == owner:
-            with surface.working(body["message"]["ts"]):
-                surface.on_approve(body["actions"][0]["value"])
+            surface.on_approve(body["actions"][0]["value"])
 
     @app.action("atom_reject")
     def reject(ack, body):
@@ -149,28 +150,26 @@ def main() -> None:
     def undo(ack, body):
         ack()
         if body["user"]["id"] == owner:
-            with surface.working(body["message"]["ts"]):
-                surface.on_undo(body["actions"][0]["value"])
+            surface.on_undo(body["actions"][0]["value"])
 
     @app.view("atom_reject_reason")
     def reject_reason(ack, body, view):
         ack()
         if body["user"]["id"] != owner:
             return
-        event_id, _, card_ts = view["private_metadata"].split("|")
+        event_id = view["private_metadata"].split("|")[0]
         reason = (view["state"]["values"]["reason"]["text"].get("value") or "").strip()
-        with surface.working(card_ts):
-            surface.on_reject(event_id, reason)
+        surface.on_reject(event_id, reason)
 
     @app.event("message")
     def on_message(event, say):
         if event.get("channel_type") != "im" or event.get("user") != owner or event.get("subtype"):
             return
         text = (event.get("text") or "").strip()
-        with surface.working(None if text in ("상태", "status", "도움말", "help") else event["ts"]):
-            handle_message(event, say, text)
+        surface.handle_dm(event["ts"], lambda: handle_message(event, say, text))
 
-    def handle_message(event: dict, say, text: str) -> None:
+    def handle_message(event: dict, say, text: str) -> bool:
+        """False when it failed and already said so in the DM."""
         if event.get("thread_ts"):
             if not surface.on_thread_reply(event["thread_ts"], text):
                 say(text="지금 이 스레드에는 열린 질문이 없어요.", thread_ts=event["thread_ts"])
@@ -185,17 +184,21 @@ def main() -> None:
             reply, evs = res
             if reply:
                 say(text=reply)
+            ok = True
             with feed_lock:
                 for ev in evs:
-                    run_event(ev)
+                    ok = run_event(ev) and ok
                     explain_quiet(ev, say)
             if text == "지금" and not evs:
                 say(text="_지금은 새로 알릴 일이 없어요._")
+            return ok
         elif text in ("다음", "next"):
-            if not play_next():
+            ok = play_next()
+            if ok is None:
                 say(text="시나리오의 이벤트를 모두 지나왔습니다.")
             else:
                 explain_quiet(queue[cursor["i"] - 1], say)
+                return ok
         elif text in ("도움말", "help"):
             say(text=SCENARIO_HELP)
         else:
@@ -204,6 +207,8 @@ def main() -> None:
             except Exception:
                 log.exception("DM message failed")
                 say(text="_처리 중 오류가 났습니다. 자세한 내용은 실행 로그에 남겼습니다._")
+                return False
+        return True
 
     if args.live:
         def watch() -> None:

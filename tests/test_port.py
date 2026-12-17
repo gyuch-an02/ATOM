@@ -220,17 +220,23 @@ def test_undo_after_a_later_replan_reports_nothing_to_take_back(tmp_path):
     assert [e["title"] for e in w.calendar()["day-plan"] if e["private"].get("plan_id") in ("plan_a", "plan_b")] == ["A"]
 
 
-def test_the_working_mark_is_removed_even_when_the_run_fails(tmp_path):
+def test_a_dm_gets_eyes_then_hourglass_then_check_or_warning(tmp_path):
+    """The reaction states of the earlier ATOM: seen, working, answered, failed (and said so)."""
     from tests.test_slack import FakeSlack, make
     bridge, slack, surface = make(tmp_path)
-    with pytest.raises(RuntimeError):
-        with surface.working("1.0"):
-            raise RuntimeError("model down")
-    assert slack.reactions == [("add", "1.0"), ("remove", "1.0")]
+    assert surface.handle_dm("1.0", lambda: None) is True
+    assert slack.reactions == ["eyes", "hourglass_flowing_sand", "-hourglass_flowing_sand", "white_check_mark"]
+
+    slack.reactions = []
+    def boom():
+        raise RuntimeError("model down")
+    assert surface.handle_dm("2.0", boom) is False
+    assert slack.reactions == ["eyes", "hourglass_flowing_sand", "-hourglass_flowing_sand", "warning"]
+    assert "문제가 생겨" in slack.posts[-1]["text"] and "model down" not in slack.posts[-1]["text"]
 
     class NoScope(FakeSlack):
         def reactions_add(self, **kw):
             raise Exception("missing_scope")
     surface.client = NoScope()
-    with surface.working("2.0"):
-        pass  # the run goes on without the mark
+    assert surface.handle_dm("3.0", lambda: None) is True  # works on without reactions
+    assert "reactions_add" in surface._reactions_off

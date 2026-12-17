@@ -12,8 +12,7 @@ from __future__ import annotations
 
 import logging
 import re
-from contextlib import contextmanager
-from typing import Any, Iterator
+from typing import Any, Callable
 
 from .bridge import Approval, Bridge, Result, Say
 from .render import approval_blocks, approval_fallback, reject_modal, resolved_blocks, sections, to_mrkdwn, undo_blocks
@@ -35,6 +34,7 @@ class Surface:
         self.cards: dict[str, tuple[str, list[dict[str, Any]]]] = {}  # event id -> (ts, blocks) of the open approval card
         self.card_tools: dict[str, list[str]] = {}  # event id -> gated tools on its open card
         self.applied: dict[str, tuple[str, list[dict[str, Any]]]] = {}  # event id -> (ts, blocks) of an approved plan card
+        self._reactions_off: set[str] = set()  # reaction methods the app may not call (no reactions:write)
 
     # ------------------------------------------------------------------ out
     def _post(self, event_id: str, text: str, blocks: list[dict[str, Any]] | None = None) -> str:
@@ -102,25 +102,35 @@ class Surface:
         label = KIND.get(ev["type"], ev["type"])
         return [{"type": "context", "elements": [{"type": "mrkdwn", "text": f"{ev['ts'].replace('T', ' ')} · {label}"}]}]
 
-    @contextmanager
-    def working(self, ts: str | None) -> Iterator[None]:
-        """An eyes reaction on the user's message or the pressed card while the agent runs (10 to 30 seconds),
-        so the DM does not look stuck. Without reactions:write the run goes on, only without the mark."""
-        added = False
-        if ts:
-            try:
-                self.client.reactions_add(channel=self.channel, timestamp=ts, name="eyes")
-                added = True
-            except Exception as e:
-                log.warning("reaction not added: %s", e)
+    def react(self, ts: str | None, name: str) -> None:
+        """A reaction on a DM the user wrote; "-name" takes it back off. Reactions decorate a reply and must never
+        cost one: a missing scope or setting turns that method off for the rest of the run."""
+        method = "reactions_remove" if name.startswith("-") else "reactions_add"
+        if not ts or method in self._reactions_off:
+            return
         try:
-            yield
+            getattr(self.client, method)(channel=self.channel, timestamp=ts, name=name.lstrip("-"))
+        except Exception as e:
+            if any(x in str(e) for x in ("missing_scope", "not_enabled")):
+                self._reactions_off.add(method)
+            if "already_reacted" not in str(e):
+                log.warning("Slack reaction skipped: %s", str(e)[:80])
+
+    def handle_dm(self, ts: str, work: Callable[[], bool | None]) -> bool:
+        """A DM the user wrote: eyes when seen, an hourglass while ATOM works on it, a check when it is answered,
+        a warning when it failed (and a line saying so instead of going quiet). `work` returns False on a failure it reported itself."""
+        self.react(ts, "eyes")
+        self.react(ts, "hourglass_flowing_sand")
+        try:
+            ok = work() is not False
+        except Exception:
+            log.exception("DM %s failed", ts)  # details stay in the log, not in the DM
+            self.client.chat_postMessage(channel=self.channel, text="_방금 보낸 말을 처리하다 문제가 생겨 끝내지 못했습니다. 잠시 뒤 한 번만 다시 보내 주세요. 자세한 내용은 실행 로그에 남겼습니다._")
+            ok = False
         finally:
-            if added:
-                try:
-                    self.client.reactions_remove(channel=self.channel, timestamp=ts, name="eyes")
-                except Exception as e:
-                    log.warning("reaction not removed: %s", e)
+            self.react(ts, "-hourglass_flowing_sand")
+        self.react(ts, "white_check_mark" if ok else "warning")
+        return ok
 
     # ------------------------------------------------------------------ in
     def on_event(self, ev: dict[str, Any]) -> Result:

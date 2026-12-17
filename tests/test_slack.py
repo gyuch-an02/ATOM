@@ -30,11 +30,11 @@ class FakeSlack:
         return {"ok": True}
 
     def reactions_add(self, **kw):
-        self.reactions = getattr(self, "reactions", []) + [("add", kw["timestamp"])]
+        self.reactions = getattr(self, "reactions", []) + [kw["name"]]
         return {"ok": True}
 
     def reactions_remove(self, **kw):
-        self.reactions = getattr(self, "reactions", []) + [("remove", kw["timestamp"])]
+        self.reactions = getattr(self, "reactions", []) + ["-" + kw["name"]]
         return {"ok": True}
 
 
