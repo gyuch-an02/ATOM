@@ -221,21 +221,25 @@ def test_share_goes_through_drive_only_with_a_file_and_an_address(tmp_path):
 def test_dm_commands(tmp_path):
     g, w, _ = make(tmp_path, "2026-12-21T09:00")
     c = Collector(w)
-    reply, evs = commands.handle(f"할 일 추가: 3장 초안 | 마감 12-22 18:00 | 2시간 | 중요 | 파일 <{LINK}>", w, c)
+
+    def h(text):
+        return commands.handle(text, w, lambda t, p: c._event(w.clock(), t, p), c.poll)
+
+    r = h(f"할 일 추가: 3장 초안 | 마감 12-22 18:00 | 2시간 | 중요 | 파일 <{LINK}>")
     t = w.tasks[0]
     assert (t["title"], t["due"], t["estimate_min"], t["importance"], t["file"]) == ("3장 초안", "2026-12-22T18:00", 120, 0.8, LINK)
-    assert "가정" in reply and not evs  # the type was not said, so ATOM says what it assumed
-    assert "마감" in commands.handle("할 일 추가: 제목만", w, c)[0] and len(w.tasks) == 1
-    assert t["id"] in commands.handle("할 일", w, c)[0]
-    reply, evs = commands.handle(f"마감 {t['id']} 내일 12:00", w, c)
+    assert "가정" in r.text and not r.events  # the type was not said, so ATOM says what it assumed
+    assert "마감" in h("할 일 추가: 제목만").text and len(w.tasks) == 1
+    assert t["id"] in h("할 일").text
+    evs = h(f"마감 {t['id']} 내일 12:00").events
     assert evs[0]["type"] == "deadline.changed" and evs[0]["payload"]["new_due"] == "2026-12-22T12:00" == w.task(t["id"])["due"]
-    reply, evs = commands.handle("체크인 졸림 7 피로 6 집중 3", w, c)
+    evs = h("체크인 졸림 7 피로 6 집중 3").events
     assert evs[0]["type"] == "state.checkin" and w.latest_checkin()["kss"] == 7
-    assert commands.handle("체크인 졸림 7", w, c)[1] == []
-    assert commands.handle("계획", w, c)[1][0]["type"] == "day.start"
-    commands.handle(f"완료 {t['id']}", w, c)
+    assert h("체크인 졸림 7").events == []
+    assert h("계획").events[0]["type"] == "day.start"
+    h(f"완료 {t['id']}")
     assert w.task(t["id"])["status"] == "done"
-    assert commands.handle("안녕", w, c) is None
+    assert h("안녕") is None
     assert LiveWorld("seo_jiwon", tmp_path / "live", g, "primary", "plan", clock=w.clock).tasks[0]["status"] == "done"  # kept on disk
 
 

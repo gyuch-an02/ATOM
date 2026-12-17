@@ -22,8 +22,27 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from proactive_agent.graph import build_agent
-from proactive_agent.world import World
+from proactive_agent.world import World, parse_ts
 from replay.run import event_message
+
+HISTORY_LIMIT = 10      # KAIROS COMPACT_HISTORY_LIMIT, as in the old ATOM
+HISTORY_BYTES = 4000
+
+
+def recent_history(lines: list[dict[str, Any]], now: Any, limit: int = HISTORY_LIMIT, max_bytes: int = HISTORY_BYTES) -> str:
+    """The last DM lines of this run up to `now`, oldest first (old ATOM transport.recent_history). Only this run's
+    lines count, never Slack's own history, which still holds earlier runs. The newest lines fill the byte budget first."""
+    rows = [f"{c['ts'][5:].replace('T', ' ')} [{'ATOM' if c.get('from') == 'atom' else '나'}] {' '.join(c['text'].split())[:400]}"
+            for c in lines if c.get("text", "").strip() and parse_ts(c["ts"]) <= now]
+    kept: list[str] = []
+    used = 0
+    for row in reversed(rows[-limit:]):
+        size = len(row.encode()) + 1
+        if kept and used + size > max_bytes:
+            break
+        kept.append(row)
+        used += size
+    return "\n".join(reversed(kept))
 
 
 @dataclass
@@ -86,6 +105,7 @@ class Bridge:
         out: list[Approval | Say] = []
         if decision in ("act", "ask") and text and text != said_before:
             out.append(Say(shown_on, text, decision))
+            self.world.add_dm(text, "atom")  # the next DM message sees what ATOM said
         if decision == "ask" and text:
             self.open_questions[shown_on] = text
         else:
@@ -106,10 +126,18 @@ class Bridge:
         """Something the user typed in the DM outside a thread: kept as DM history (the already-handled
         check reads it) and answered as a user.message event at the world's current time."""
         with self._lock:
+            recent = recent_history(self.world.conversation, self.world.now)
             line = self.world.add_dm(text)
             self._said += 1
-            ev = {"id": f"m{self._said}", "ts": line["ts"], "type": "user.message", "payload": {"text": text}}
+            ev = {"id": f"m{self._said}", "ts": line["ts"], "type": "user.message",
+                  "payload": {"text": text, **({"recent": recent} if recent else {})}}
         return self.handle_event(ev)
+
+    def user_event(self, type_: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """An event the user started from a command or button (마감 바꾸기, 체크인, 계획), at the world's time."""
+        with self._lock:
+            self._said += 1
+            return {"id": f"u{self._said}", "ts": self.world.now.strftime("%Y-%m-%dT%H:%M"), "type": type_, "payload": payload}
 
     def decide(self, event_id: str, decision: str, message: str = "") -> Result | None:
         """Approve or reject the gated action waiting on `event_id`. None if nothing is waiting."""

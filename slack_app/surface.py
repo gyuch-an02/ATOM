@@ -14,6 +14,7 @@ import logging
 import re
 from typing import Any, Callable
 
+from . import commands, memory, views
 from .bridge import Approval, Bridge, Result, Say
 from .render import approval_blocks, approval_fallback, reject_modal, resolved_blocks, sections, to_mrkdwn, undo_blocks
 
@@ -34,7 +35,10 @@ class Surface:
         self.cards: dict[str, tuple[str, list[dict[str, Any]]]] = {}  # event id -> (ts, blocks) of the open approval card
         self.card_tools: dict[str, list[str]] = {}  # event id -> gated tools on its open card
         self.applied: dict[str, tuple[str, list[dict[str, Any]]]] = {}  # event id -> (ts, blocks) of an approved plan card
+        self.checkins: dict[str, dict[str, Any]] = {}  # ts of an open check-in question -> the question
         self._reactions_off: set[str] = set()  # reaction methods the app may not call (no reactions:write)
+        self.home_user: str | None = None  # set once the user opened the Home tab; it is republished after each change
+        self.home_start: str | None = None
 
     # ------------------------------------------------------------------ out
     def _post(self, event_id: str, text: str, blocks: list[dict[str, Any]] | None = None) -> str:
@@ -136,7 +140,78 @@ class Surface:
     def on_event(self, ev: dict[str, Any]) -> Result:
         r = self.bridge.handle_event(ev)
         self.show(r)
+        try:
+            self._after(ev)
+        except Exception:  # a template reminder must never cost the event its record
+            log.exception("%s: template messages failed", ev["id"])
         return r
+
+    def _after(self, ev: dict[str, Any]) -> None:
+        """What the old ATOM sent from templates at fixed points, with no model: the deadline alert (D-7/3/1/0) and
+        a progress check-in when the working day starts, the day check-in when it closes. Never while muted."""
+        world = self.bridge.world
+        if world.muted():
+            return
+        q = None
+        if ev["type"] in ("day.start", "work.start"):
+            text = commands.due_alert(world)
+            if text:
+                self.post_card(text)
+            q = commands.progress_question(world)
+        elif ev["type"] == "day.end":
+            q = commands.day_question(world)
+        if q:
+            ts = self.client.chat_postMessage(channel=self.channel, text=q["text"].strip("*"), blocks=views.checkin_blocks(q))["ts"]
+            self.checkins[ts] = q
+
+    # ------------------------------------------------------------------ restored old-ATOM screens
+    def post_card(self, text: str, buttons: list[tuple[str, str, str]] = ()) -> str:
+        """A reply to a command: text with buttons. It counts as DM history for the agent's next free-text answer."""
+        self.bridge.world.add_dm(text, "atom")
+        return self.client.chat_postMessage(channel=self.channel, text=text, blocks=views.card(text, list(buttons)))["ts"]
+
+    def show_memory(self, page: int = 0, ts: str | None = None) -> None:
+        blocks = views.memory_blocks(self.bridge.world, page)
+        if ts:
+            self.client.chat_update(channel=self.channel, ts=ts, text="내 기억", blocks=blocks)
+        else:
+            self.client.chat_postMessage(channel=self.channel, text="내 기억", blocks=blocks)
+
+    def on_memory_delete(self, value: str, ts: str) -> None:
+        page, _, key = value.partition("|")
+        item = memory.delete(self.bridge.world, key)
+        self.show_memory(int(page or 0), ts)
+        self.client.chat_postMessage(channel=self.channel, thread_ts=ts,
+                                     text=f"지웠어요: _{item['text']}_" if item else "이미 지웠거나 여기서 지울 수 없는 줄이에요.")
+
+    def export_memory(self) -> None:
+        """The whole memory as one markdown file (needs files:write and files:read)."""
+        try:
+            self.client.files_upload_v2(channel=self.channel, content=memory.export(self.bridge.world), filename="atom-memory.md",
+                                        title="ATOM이 기억하는 것", initial_comment="지금까지 기억한 내용 전체예요. 줄을 지우려면 ‘내 기억’에서 지우기를 누르세요.")
+        except Exception as e:
+            log.warning("memory export failed: %s", str(e)[:120])
+            self.client.chat_postMessage(channel=self.channel, text="_파일을 올리지 못했어요. 앱에 files:write, files:read 권한이 있는지 확인해 주세요._")
+
+    def on_checkin(self, value: str, ts: str) -> None:
+        q = self.checkins.pop(ts, None)
+        reply = commands.answer_checkin(self.bridge.world, value)
+        choice = value.rpartition("|")[2]
+        label = dict(q["options"]).get(choice, choice) if q else choice
+        blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": q["text"]}}] if q else []
+        self.client.chat_update(channel=self.channel, ts=ts, text=label,
+                                blocks=resolved_blocks(blocks, f"답: {label}") if q else None)
+        self.client.chat_postMessage(channel=self.channel, thread_ts=ts, text=reply)
+        self.refresh_home()
+
+    def refresh_home(self, start: str | None = None) -> None:
+        if not self.home_user:
+            return
+        self.home_start = start or self.home_start
+        try:
+            self.client.views_publish(user_id=self.home_user, view=views.home_view(self.bridge.world, self.home_start))
+        except Exception as e:  # the Home tab decorates the DM and must never cost a reply
+            log.warning("home tab not published: %s", str(e)[:120])
 
     def on_user_message(self, text: str) -> Result:
         r = self.bridge.message(text)

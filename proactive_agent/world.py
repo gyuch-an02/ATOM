@@ -77,10 +77,12 @@ class World:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self.profile = self._load(self.user_dir / "profile.json")
         self.state_map = self._load(self.user_dir / "state_map.json")
-        self.tasks = self._load(DATA / "world" / "tasks.json")
+        self.tasks_path = self.run_dir / "tasks.json"  # tasks and check-ins the user changes from Slack live in the run
+        self.checkins_path = self.run_dir / "checkins.json"
+        self.tasks = self._read_json(self.tasks_path, None) or self._load(DATA / "world" / "tasks.json")
         self.inbox = self._load(DATA / "world" / "inbox.json")
         self.activity = self._load(DATA / "world" / "activity.json")
-        self.checkins = self._load(DATA / "world" / "checkins.json")
+        self.checkins = self._read_json(self.checkins_path, None) or self._load(DATA / "world" / "checkins.json")
         self.sent = self._read_json(DATA / "world" / "sent.json", [])
         conv = DATA / "world" / "conversation.jsonl"
         self.conversation = [json.loads(line) for line in conv.read_text(encoding="utf-8").splitlines() if line.strip()] if conv.exists() else []
@@ -99,6 +101,8 @@ class World:
         self.shared_path = self.run_dir / "shared.json"
         self.holds_path = self.run_dir / "holds.json"
         self.undo_path = self.run_dir / "plan_undo.json"  # plan id -> the agent blocks that plan replaced
+        self.mute_path = self.run_dir / "mute.json"  # 오늘만 알림 꺼줘 / 자동 알림 꺼줘
+        self.alerts_path = self.run_dir / "alerts.json"  # deadline alerts and check-in questions already sent or answered
 
     # ------------------------------------------------------------------ io
     @staticmethod
@@ -253,9 +257,9 @@ class World:
         rows = self.sent + self._read_json(self.outbox_path, [])
         return [m for m in rows if parse_ts(m["sent_at"]) <= self.now]
 
-    def add_dm(self, text: str) -> dict[str, Any]:
-        """A line the user typed in the DM, at the world's clock (the scenario time in a replay)."""
-        line = {"ts": self.now.strftime(FMT), "from": "user", "text": text}
+    def add_dm(self, text: str, who: str = "user") -> dict[str, Any]:
+        """A DM line at the world's clock (the scenario time in a replay): the user's, or ATOM's when who="atom"."""
+        line = {"ts": self.now.strftime(FMT), "from": who, "text": text}
         self.conversation.append(line)
         return line
 
@@ -267,6 +271,73 @@ class World:
         """The user's latest DM line in 24 hours that names the task and says it is done."""
         return next((c for c in reversed(self.dm_history(24)) if c.get("from") == "user" and DONE_RE.search(c["text"])
                      and not NOT_DONE_RE.search(c["text"]) and shares(terms(task["title"]), c["text"])), None)
+
+    # ------------------------------------------------------------------ what the user changes from Slack
+    def clock(self) -> datetime:
+        return self.now
+
+    def save_tasks(self) -> None:
+        self._write_json(self.tasks_path, [{k: v for k, v in t.items() if not k.startswith("_")} for t in self.tasks])
+
+    def add_task(self, title: str, due: str, estimate_min: int = 60, type: str = "창의", importance: float = 0.6,
+                 file: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            n = 1 + max([int(t["id"][2:]) for t in self.tasks if re.fullmatch(r"t_\d+", t["id"])] or [0])
+            t = {"id": f"t_{n}", "title": title, "type": type, "importance": importance, "due": due,
+                 "estimate_min": estimate_min, "status": "open", "created_at": self.clock().strftime(FMT)}
+            if file:
+                t["file"] = file
+            self.tasks.append(t)
+            self.save_tasks()
+            return t
+
+    def complete_task(self, task_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            t = self.task(task_id)
+            if t:
+                t["status"], t["done_at"] = "done", self.clock().strftime(FMT)
+                self.save_tasks()
+            return t
+
+    def change_due(self, task_id: str, new_due: str) -> tuple[str, str] | None:
+        with self._lock:
+            t = self.task(task_id)
+            if not t:
+                return None
+            old, t["due"] = t["due"], new_due
+            self.save_tasks()
+            return old, new_due
+
+    def add_checkin(self, kss: int, mental_fatigue: int, focus: int) -> dict[str, Any]:
+        with self._lock:
+            now = self.clock()
+            c = {"id": f"ck_{now.strftime('%m%d_%H%M')}", "at": now.strftime(FMT), "kss": kss, "mental_fatigue": mental_fatigue, "focus": focus}
+            self.checkins = [x for x in self.checkins if x["id"] != c["id"]] + [c]
+            self._write_json(self.checkins_path, self.checkins)
+            return c
+
+    def set_mute(self, kind: str | None) -> str | None:
+        """'quiet' mutes ATOM's own suggestions until today's work hours end, 'off' until they are turned back on,
+        None turns them back on. Returns the time a 'quiet' mute ends."""
+        with self._lock:
+            if kind is None:
+                self.mute_path.unlink(missing_ok=True)
+                return None
+            if kind == "off":
+                self._write_json(self.mute_path, {"off": True})
+                return None
+            end = self.profile.get("work_hours", {"end": "19:00"})["end"]
+            until = f"{self.today()}T{end}" if self.now.strftime("%H:%M") < end else f"{self.today()}T23:59"
+            self._write_json(self.mute_path, {"until": until})
+            return until
+
+    def muted(self) -> tuple[str, str] | None:
+        m = self._read_json(self.mute_path, {})
+        if m.get("off"):
+            return "off", "자동 알림을 꺼 둠, 다시 켜기 전까지 먼저 말하지 않음"
+        if m.get("until") and self.now < parse_ts(m["until"]):
+            return "quiet", f"오늘 알림을 꺼 둠({m['until'][11:]}까지)"
+        return None
 
     # ------------------------------------------------------------------ hold queue (re-delivered at the next boundary)
     def add_hold(self, event: dict[str, Any], until: str, reason: str) -> None:

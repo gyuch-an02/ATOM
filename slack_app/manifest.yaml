@@ -3,12 +3,17 @@ display_information:
   description: Adaptive Time & Overload Manager
 features:
   app_home:
-    home_tab_enabled: false
+    home_tab_enabled: true
     messages_tab_enabled: true
     messages_tab_read_only_enabled: false
   bot_user:
     display_name: ATOM
     always_online: true
+  slash_commands:
+    - command: /atom
+      description: ATOM에게 바로 말하기 (도움말, 할 일 추가, 내 기억, 오늘 브리핑)
+      usage_hint: "[도움말 | 할 일 추가 | 메모 편집 | 내 기억 | 오늘 브리핑 | 왜 이렇게 짰어?]"
+      should_escape: false
 oauth_config:
   scopes:
     bot:
@@ -16,10 +21,14 @@ oauth_config:
       - im:history
       - im:write
       - reactions:write
+      - commands
+      - files:write
+      - files:read
 settings:
   event_subscriptions:
     bot_events:
       - message.im
+      - app_home_opened
   interactivity:
     is_enabled: true
   socket_mode_enabled: true

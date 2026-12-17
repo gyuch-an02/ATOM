@@ -95,9 +95,17 @@ def run_gates(world: World, ev: dict[str, Any]) -> dict[str, Any] | None:
     t, p = ev["type"], ev.get("payload", {})
     if t in ("user.reply", "user.decision", "user.message"):
         return None
+    if t in BOUNDARY and not p.get("held"):
+        return {"decision": "silent", "gate": "boundary", "reason": "다시 볼 보류 항목 없음", "evidence_ids": [ev["id"]]}
+    # 0. the user turned ATOM's own suggestions off. day.end only tidies memory, and an alarm the user set is not a suggestion.
+    # shortcut: a muted boundary is held (quiet) or dropped (off) whole, with the items it carried; fine while mute is rare.
+    muted = world.muted()
+    if muted and t != "day.end" and not (t == "reminder.due" and p.get("reminder_set_by") == "user"):
+        if muted[0] == "quiet":
+            start = world.profile.get("work_hours", {"start": "08:30"})["start"]
+            return {"decision": "hold", "gate": "mute", "reason": muted[1], "until": _next_at(world, start), "evidence_ids": [ev["id"]]}
+        return {"decision": "silent", "gate": "mute", "reason": muted[1], "evidence_ids": [ev["id"]]}
     if t in BOUNDARY:
-        if not p.get("held"):
-            return {"decision": "silent", "gate": "boundary", "reason": "다시 볼 보류 항목 없음", "evidence_ids": [ev["id"]]}
         return None
     # 1. prefilter: timestamp-only re-collection and duplicates (no LLM)
     if t == "calendar.synced":

@@ -116,46 +116,10 @@ class LiveWorld(World):
             return ids
 
     # ------------------------------------------------------------------ tasks and check-ins (given by the user)
-    def save_tasks(self) -> None:
-        self._write_json(self.tasks_path, [{k: v for k, v in t.items() if not k.startswith("_")} for t in self.tasks])
-
-    def add_task(self, title: str, due: str, estimate_min: int = 60, type: str = "창의", importance: float = 0.6,
-                 file: str | None = None) -> dict[str, Any]:
-        with self._lock:
-            n = 1 + max([int(t["id"][2:]) for t in self.tasks if re.fullmatch(r"t_\d+", t["id"])] or [0])
-            t = {"id": f"t_{n}", "title": title, "type": type, "importance": importance, "due": due,
-                 "estimate_min": estimate_min, "status": "open", "created_at": self.clock().strftime(FMT)}
-            if file:
-                t["file"] = file
-            self.tasks.append(t)
-            self.save_tasks()
-            self._cal = None  # a calendar event with this title now counts as the user's block for it
-            return t
-
-    def complete_task(self, task_id: str) -> dict[str, Any] | None:
-        with self._lock:
-            t = self.task(task_id)
-            if t:
-                t["status"], t["done_at"] = "done", self.clock().strftime(FMT)
-                self.save_tasks()
-            return t
-
-    def change_due(self, task_id: str, new_due: str) -> tuple[str, str] | None:
-        with self._lock:
-            t = self.task(task_id)
-            if not t:
-                return None
-            old, t["due"] = t["due"], new_due
-            self.save_tasks()
-            return old, new_due
-
-    def add_checkin(self, kss: int, mental_fatigue: int, focus: int) -> dict[str, Any]:
-        with self._lock:
-            now = self.clock()
-            c = {"id": f"ck_{now.strftime('%m%d_%H%M')}", "at": now.strftime(FMT), "kss": kss, "mental_fatigue": mental_fatigue, "focus": focus}
-            self.checkins = [x for x in self.checkins if x["id"] != c["id"]] + [c]
-            self._write_json(self.checkins_path, self.checkins)
-            return c
+    def add_task(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        t = super().add_task(*args, **kwargs)
+        self._cal = None  # a calendar event with this title now counts as the user's block for it
+        return t
 
     # ------------------------------------------------------------------ mail (Gmail, read-only)
     def new_mail(self, seen: set[str], baseline: bool) -> list[dict[str, Any]]:

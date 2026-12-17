@@ -124,7 +124,8 @@ def make_tools(world: World) -> list[StructuredTool]:
                 slot = {"date": world.today(), "start": s["start"], "end": s["end"], "cell": "반복"}
                 break
         prefs = (world.memories_dir / "preferences.md").read_text(encoding="utf-8")
-        rejected = [r for r in world.final_log().values() if r.get("approval") == "rejected"]
+        # a rejection counts while its line is in preferences.md: deleting it from 내 기억 takes it back
+        rejected = [r for r in world.final_log().values() if r.get("approval") == "rejected" and f"출처: {r['event_id']} 승인 거절" in prefs]
         draft_allowed = "답장은 직접" not in prefs and not any("send_email" in r.get("gated", []) for r in rejected)
         recent = [r for r in rejected if world.now - parse_ts(r["ts"]) <= timedelta(hours=48)]
         re_score = world.profile["dims"]["reactance"]

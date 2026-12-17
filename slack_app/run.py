@@ -21,6 +21,7 @@ import logging
 import os
 import shutil
 import threading
+from datetime import timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -62,8 +63,9 @@ def main() -> None:
     from slack_bolt import App
     from slack_bolt.adapter.socket_mode import SocketModeHandler
 
-    from proactive_agent.world import World
+    from proactive_agent.world import World, parse_ts
 
+    from . import commands, memory, views
     from .bridge import Bridge
     from .surface import KIND, Surface
 
@@ -73,7 +75,6 @@ def main() -> None:
         from proactive_agent.google_api import GoogleClient
         from proactive_agent.live import Collector, LiveWorld
 
-        from . import commands
         run_dir = ROOT / "outputs" / "live" / user  # kept between runs: tasks, memories and the decision log live here
         google = GoogleClient(key_file=os.environ["GOOGLE_SERVICE_ACCOUNT_FILE"], tz=os.environ.get("ATOM_TZ", "Asia/Seoul"))
         gmail = None
@@ -109,6 +110,14 @@ def main() -> None:
             log.exception("event %s failed", ev["id"])  # details stay in the log, not in the DM
             app.client.chat_postMessage(channel=channel, text=f"_{KIND.get(ev['type'], ev['type'])} 처리 중 오류가 나서 건너뛰었습니다. 자세한 내용은 실행 로그에 남겼습니다._")
             return False
+        finally:
+            surface.refresh_home()
+
+    def make_event(type_: str, payload: dict) -> dict:
+        return collector._event(world.clock(), type_, payload) if collector else bridge.user_event(type_, payload)
+
+    def dm_say(**kwargs) -> None:
+        app.client.chat_postMessage(channel=channel, **kwargs)
 
     def play_next() -> bool | None:
         """None when the scenario is over, else whether the event ran without an error."""
@@ -174,41 +183,167 @@ def main() -> None:
             if not surface.on_thread_reply(event["thread_ts"], text):
                 say(text="지금 이 스레드에는 열린 질문이 없어요.", thread_ts=event["thread_ts"])
             return
-        if text in ("상태", "status"):
-            say(text=status())
-        elif args.live:
-            res = commands.handle(text, world, collector)
-            if res is None:
-                say(text=commands.HELP)
-                return
-            reply, evs = res
-            if reply:
-                say(text=reply)
-            ok = True
-            with feed_lock:
-                for ev in evs:
-                    ok = run_event(ev) and ok
-                    explain_quiet(ev, say)
-            if text == "지금" and not evs:
-                say(text="_지금은 새로 알릴 일이 없어요._")
-            return ok
-        elif text in ("다음", "next"):
-            ok = play_next()
-            if ok is None:
-                say(text="시나리오의 이벤트를 모두 지나왔습니다.")
-            else:
+        return respond(text, say)
+
+    def respond(text: str, say) -> bool:
+        """A scenario control word, a command (old ATOM quick commands included), or free text for the agent.
+        False when it failed and already said so in the DM."""
+        try:
+            if text in ("상태", "status"):
+                say(text=status())
+                return True
+            if not args.live and text in ("다음", "next"):
+                ok = play_next()
+                if ok is None:
+                    say(text="시나리오의 이벤트를 모두 지나왔습니다.")
+                    return True
                 explain_quiet(queue[cursor["i"] - 1], say)
                 return ok
-        elif text in ("도움말", "help"):
-            say(text=SCENARIO_HELP)
+            r = commands.handle(text, world, make_event, collector.poll if collector else None, KIND)
+            if r is None:
+                try:
+                    surface.on_user_message(text)
+                except Exception:
+                    log.exception("DM message failed")
+                    say(text="_처리 중 오류가 났습니다. 자세한 내용은 실행 로그에 남겼습니다._")
+                    return False
+                return True
+            if commands.quick(text) == "help" and not args.live:
+                say(text=SCENARIO_HELP)
+            if r.view == "memory":
+                surface.show_memory(0)
+            elif r.text:
+                surface.post_card(r.text, r.buttons)
+            ok = True
+            with feed_lock:
+                for ev in r.events:
+                    ok = run_event(ev) and ok
+                    explain_quiet(ev, say)
+            if text == "지금" and not r.events:
+                say(text="_지금은 새로 알릴 일이 없어요._")
+            return ok
+        finally:
+            surface.refresh_home()
+
+    # ------------------------------------------------------------------ restored old-ATOM buttons, modals, Home tab, /atom
+    def as_command(text: str):
+        def handler(ack, body):
+            ack()
+            if body["user"]["id"] == owner:
+                surface.handle_dm(None, lambda: respond(text, dm_say))
+        return handler
+
+    for action_id, text in (("atom_briefing", "오늘 브리핑"), ("atom_plan_now", "계획"), ("atom_memory", "내 기억"),
+                            ("atom_quiet", "오늘만 알림 꺼줘")):
+        app.action(action_id)(as_command(text))
+
+    @app.action("atom_nudge")
+    def nudge(ack, body):
+        ack()
+        if body["user"]["id"] == owner:
+            on = body["actions"][0]["value"] == "on"
+            surface.handle_dm(None, lambda: respond("자동 알림 켜줘" if on else "자동 알림 꺼줘", dm_say))
+
+    @app.action("atom_task_open")
+    def task_open(ack, body):
+        ack()
+        if body["user"]["id"] == owner:
+            app.client.views_open(trigger_id=body["trigger_id"], view=views.task_modal(world))
+
+    @app.action("atom_notes_open")
+    def notes_open(ack, body):
+        ack()
+        if body["user"]["id"] == owner:
+            app.client.views_open(trigger_id=body["trigger_id"], view=views.notes_modal(world))
+
+    @app.action("atom_mem_page")
+    def mem_page(ack, body):
+        ack()
+        if body["user"]["id"] == owner:
+            surface.show_memory(int(body["actions"][0]["value"]), body["message"]["ts"])
+
+    @app.action("atom_mem_del")
+    def mem_del(ack, body):
+        ack()
+        if body["user"]["id"] == owner:
+            surface.on_memory_delete(body["actions"][0]["value"], body["message"]["ts"])
+            surface.refresh_home()
+
+    @app.action("atom_mem_file")
+    def mem_file(ack, body):
+        ack()
+        if body["user"]["id"] == owner:
+            surface.export_memory()
+
+    @app.action("atom_checkin")
+    def checkin(ack, body):
+        ack()
+        if body["user"]["id"] == owner:
+            surface.on_checkin(body["actions"][0]["value"], body["message"]["ts"])
+
+    for nav, _ in views.HOME_NAV:
+        @app.action("atom_home_" + nav)
+        def home_nav(ack, body):
+            ack()
+            if body["user"]["id"] == owner:
+                surface.refresh_home(body["actions"][0]["value"])
+
+    @app.action("atom_task_menu")
+    def task_menu(ack, body):
+        ack()
+        if body["user"]["id"] != owner:
+            return
+        what, _, tid = body["actions"][0]["selected_option"]["value"].partition(":")
+        t = world.task(tid)
+        if not t:
+            return
+        text = f"완료 {tid}" if what == "done" else f"마감 {tid} {(parse_ts(t['due']) + timedelta(days=1)):%Y-%m-%d %H:%M}"
+        surface.handle_dm(None, lambda: respond(text, dm_say))
+
+    @app.view("atom_task_submit")
+    def task_submit(ack, body, view):
+        if body["user"]["id"] != owner:
+            ack()
+            return
+        title, due, minutes, kind = views.task_from_modal(view["state"]["values"])
+        if parse_ts(due) <= world.clock():
+            ack(response_action="errors", errors={"due": f"지금({world.clock():%m/%d %H:%M})보다 뒤로 골라 주세요."})
+            return
+        ack()
+        t = world.add_task(title, due, minutes, kind)
+        surface.post_card(commands.add_task_reply(t), [("atom_plan_now", "계획 짜기", "plan"), ("atom_task_open", "할 일 추가", "task")])
+        surface.refresh_home()
+
+    @app.view("atom_notes_submit")
+    def notes_submit(ack, body, view):
+        ack()
+        if body["user"]["id"] != owner:
+            return
+        if view.get("private_metadata") != memory.notes_version(world):
+            dm_say(text="메모가 그사이 바뀌어 저장하지 않았어요. 메모 편집을 다시 열어 주세요.")
+            return
+        texts = views.notes_from_modal(view["state"]["values"])
+        memory.set_notes(world, texts)
+        surface.post_card(f"메모를 저장했어요. 지금 기억하는 메모는 {len(texts)}개예요.",
+                          [("atom_notes_open", "메모 편집", "notes"), ("atom_memory", "내 기억", "0")])
+
+    @app.event("app_home_opened")
+    def home_opened(event):
+        if event.get("user") == owner and event.get("tab") == "home":
+            surface.home_user = owner
+            surface.refresh_home()
+
+    @app.command("/atom")
+    def slash(ack, body):
+        ack()
+        if body.get("user_id") != owner:
+            return
+        text = (body.get("text") or "").strip() or "도움말"
+        form = {"task_form": views.task_modal, "notes_form": views.notes_modal}.get(commands.quick(text) or "")
+        if form:
+            app.client.views_open(trigger_id=body["trigger_id"], view=form(world))
         else:
-            try:
-                surface.on_user_message(text)
-            except Exception:
-                log.exception("DM message failed")
-                say(text="_처리 중 오류가 났습니다. 자세한 내용은 실행 로그에 남겼습니다._")
-                return False
-        return True
+            surface.handle_dm(None, lambda: respond(text, dm_say))
 
     if args.live:
         def watch() -> None:

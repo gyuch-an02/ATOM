@@ -91,14 +91,23 @@ def test_personal_events_show_only_as_busy_and_are_never_planned_over(seo):
     assert [(b["start"], b["end"]) for b in seo.calendar()["day-plan"]] == [("14:00", "15:00")]
 
 
+def reject(w):
+    """The line the rejection leaves in preferences.md (the agent or the audit writes it); a rejection counts while it is there."""
+    pref = w.memories_dir / "preferences.md"
+    pref.write_text(pref.read_text(encoding="utf-8") + "\n## 거절 이력\n- 회신 초안 없이 | 출처: e06 승인 거절 | 확인: 2026-12-21"
+                    " | 종류: 직접 말함 | 상태: 후보\n", encoding="utf-8")
+
+
 def test_backoff_after_rejection_only_for_resistant_users_and_not_for_todays_deadline(tmp_path):
     for user, expect in (("seo_jiwon", "notify"), ("jeong_woojin", "batch_only")):
         w = at(World(user, tmp_path / user), "2026-12-22T09:10")
+        reject(w)
         w.log({"event_id": "e06", "event_type": "message.received", "ts": "2026-12-21T11:30", "decision": "act",
                "approval": "rejected", "gated": ["send_email"]})
         c = json.loads(tool(w, "classify_message").invoke({"message_id": "mail_0201"}))
         assert c["decision_hint"] == expect and c["draft_reply_allowed"] is False
     w = at(World("jeong_woojin", tmp_path / "j2"), "2026-12-21T14:00")
+    reject(w)
     w.log({"event_id": "e06", "ts": "2026-12-21T11:30", "decision": "act", "approval": "rejected", "gated": ["send_email"]})
     assert json.loads(tool(w, "classify_message").invoke({"message_id": "mail_0118"}))["decision_hint"] == "notify"  # due today
 

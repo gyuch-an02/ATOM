@@ -23,6 +23,8 @@ ATOM이 Slack DM으로 먼저 말을 걸고, 캘린더 쓰기·메일·공유는
 4. Slack에서 내 프로필 → 더 보기(⋮) → 멤버 ID 복사. `U`로 시작하는 값이 `SLACK_USER_ID`입니다. ATOM은 이 사람에게만 말하고 이 사람의 버튼만 받습니다.
 5. 세 값을 `.env`에 적습니다. `.env`는 저장소에 올라가지 않습니다.
 
+manifest가 요청하는 것: 봇 권한 `chat:write`, `im:history`, `im:write`, `reactions:write`(처리 상태 이모지), `commands`(`/atom`), `files:write`, `files:read`(내 기억을 파일로 받기), 이벤트 `message.im`, `app_home_opened`(홈 탭), 홈 탭과 메시지 탭, 버튼과 창(interactivity), Socket Mode. 설치한 뒤에 권한을 더하면 다시 설치해야 합니다.
+
 ## 실행
 
 ```bash
@@ -105,7 +107,9 @@ slack_app/
   render.py    승인 카드와 거절 이유 창 (Block Kit)
   surface.py   DM에 올리고, 버튼과 스레드 답을 bridge로 돌려보냄
   run.py       Socket Mode 연결, 시나리오 진행 또는 실시간 수집
-  commands.py  실시간 방식의 DM 명령 (할 일, 마감, 체크인)
+  commands.py  DM과 /atom 명령 (옛 ATOM 짧은 말 포함), 마감 알림, 체크인 답
+  views.py     명령 답 카드, 내 기억, 홈 탭, 할 일 추가·메모 편집 창, 체크인 버튼 (Block Kit)
+  memory.py    기억 파일의 줄 읽기, 지우기, 메모 편집, 파일로 내보내기
 proactive_agent/
   google_api.py  Google Calendar, Drive REST (서비스 계정)
   gmail_api.py   Gmail 읽기 전용 (본인 동의 토큰)
