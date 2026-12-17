@@ -21,7 +21,7 @@ log = logging.getLogger("atom.slack")
 KIND = {"day.start": "하루 시작", "day.end": "하루 마무리", "block.upcoming": "블록 직전", "activity.stall": "착수 정체 감지",
         "message.received": "메일 도착", "state.checkin": "상태 체크", "deadline.changed": "마감 변경",
         "task.polishing": "마무리 단계", "reminder.due": "알림 시각", "calendar.synced": "캘린더 재수집",
-        "calendar.ended": "보류했던 일 (일정 끝남)", "work.start": "보류했던 일 (업무 시작)", "sleep.end": "보류했던 일 (수면 보호 끝)"}
+        "user.message": "보낸 말에 답함", "calendar.ended": "보류했던 일 (일정 끝남)", "work.start": "보류했던 일 (업무 시작)", "sleep.end": "보류했던 일 (수면 보호 끝)"}
 
 
 class Surface:
@@ -90,6 +90,11 @@ class Surface:
     # ------------------------------------------------------------------ in
     def on_event(self, ev: dict[str, Any]) -> Result:
         r = self.bridge.handle_event(ev)
+        self.show(r)
+        return r
+
+    def on_user_message(self, text: str) -> Result:
+        r = self.bridge.message(text)
         self.show(r)
         return r
 

@@ -230,6 +230,9 @@ class ScriptedTestModel(BaseChatModel):
             return finish("act", "직접 맞춘 알림, 아직 열린 과제", [ev["id"], task["id"]],
                           f"{task['title']}: {task['due'][11:16]}까지입니다. 어젯밤 알림이라 지금 전합니다.")
 
+        if t == "user.message":
+            return finish("act", "사용자가 DM에 쓴 말을 확인", [ev["id"]], "알겠습니다. 적어 둘게요.")
+
         if t == "day.end":
             if "consolidate_memory" not in R:
                 return AIMessage(content="", tool_calls=[_tc("consolidate_memory", {"date": date})])

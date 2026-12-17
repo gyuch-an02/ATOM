@@ -87,7 +87,7 @@ def last_event(messages: list[Any]) -> tuple[int, dict[str, Any] | None]:
 # ------------------------------------------------------------------ rule gates
 def run_gates(world: World, ev: dict[str, Any]) -> dict[str, Any] | None:
     t, p = ev["type"], ev.get("payload", {})
-    if t in ("user.reply", "user.decision"):
+    if t in ("user.reply", "user.decision", "user.message"):
         return None
     if t in BOUNDARY:
         if not p.get("held"):
@@ -155,7 +155,7 @@ class EventGateMiddleware(AgentMiddleware):
             return None  # the gates run only before the first model call of an event
         gate = run_gates(self.world, ev)
         key = f'{ev["type"]}:{json.dumps(ev.get("payload", {}), sort_keys=True, ensure_ascii=False)}'
-        if ev["type"] not in ("user.reply", "user.decision"):
+        if ev["type"] not in ("user.reply", "user.decision", "user.message"):
             self.world.mark_seen(key)
         mail = self.world.message(ev.get("payload", {}).get("message_id", "")) if ev["type"] == "message.received" else None
         if mail:
@@ -201,7 +201,10 @@ class DecisionAuditMiddleware(AgentMiddleware):
         proposed = [(b.get("date") or tc["args"].get("date"), b) for tc in gated if tc["name"] == "write_calendar"
                     for b in tc["args"].get("blocks", []) if b.get("cell") not in ("고정", "내 일정")]
         overlap = sum(1 for d, b in proposed for e in personal if d == e["date"] and b["start"] < e["end"] and e["start"] < b["end"])
-        usage = {k: sum((m.usage_metadata or {}).get(k, 0) for m in tail if isinstance(m, AIMessage)) for k in ("input_tokens", "output_tokens")}
+        ais = [m for m in tail if isinstance(m, AIMessage)]
+        usage = {k: sum((m.usage_metadata or {}).get(k, 0) for m in ais) for k in ("input_tokens", "output_tokens")}
+        usage["cache_read"] = sum(((m.usage_metadata or {}).get("input_token_details") or {}).get("cache_read", 0) for m in ais)
+        usage["model_calls"] = len(ais)
         text = final.text if final else ""  # .text joins content blocks (Gemini returns a list, not a str)
         if decision_call:
             decision = decision_call["args"].get("decision", "act")

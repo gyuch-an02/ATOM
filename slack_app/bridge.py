@@ -57,6 +57,7 @@ class Bridge:
         self.pending: dict[str, bool] = {}
         self.open_questions: dict[str, str] = {}  # event id -> the question the agent asked there
         self._replies: dict[str, int] = {}
+        self._said = 0  # free-text DM messages, named m1, m2, ...
         self._last_run: dict[str, dict[str, Any]] = {}  # event id -> the last event that ran on its thread
         self._lock = threading.Lock()  # the world holds one current event, so one run at a time
 
@@ -99,6 +100,15 @@ class Bridge:
             self.world.set_event(ev)
             res = self.agent.invoke({"messages": [event_message(ev)]}, self._cfg(ev["id"]))
             return self._result(ev["id"], res)
+
+    def message(self, text: str) -> Result:
+        """Something the user typed in the DM outside a thread: kept as DM history (the already-handled
+        check reads it) and answered as a user.message event at the world's current time."""
+        with self._lock:
+            line = self.world.add_dm(text)
+            self._said += 1
+            ev = {"id": f"m{self._said}", "ts": line["ts"], "type": "user.message", "payload": {"text": text}}
+        return self.handle_event(ev)
 
     def decide(self, event_id: str, decision: str, message: str = "") -> Result | None:
         """Approve or reject the gated action waiting on `event_id`. None if nothing is waiting."""

@@ -24,6 +24,8 @@ import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+SCENARIO_HELP = ("`다음`은 다음 이벤트를 진행하고, `상태`는 진행 상황을 보여 줍니다. 질문에는 그 메시지의 스레드에 답해 주세요. "
+                 "그 밖에 DM에 쓴 말은 지금 시나리오 시각에 보낸 말로 적어 두고 ATOM이 답합니다(예: '장비 현황 제출은 끝냈어요').")
 
 
 def load_env(path: Path) -> None:
@@ -63,7 +65,7 @@ def main() -> None:
     from proactive_agent.world import World
 
     from .bridge import Bridge
-    from .surface import Surface
+    from .surface import KIND, Surface
 
     user = args.user or os.environ.get("PROACTIVE_USER", "seo_jiwon")
     collector = None
@@ -95,15 +97,16 @@ def main() -> None:
 
     events = [] if args.live else [json.loads(line) for line in open(args.scenario, encoding="utf-8") if line.strip()]
     queue = [e for e in events if e["type"] not in ("user.decision", "user.reply")]
-    cursor = {"i": 0}
+    done = world.final_log()
+    cursor = {"i": sum(1 for e in queue if e["id"] in done)}  # --keep resumes after the last event that ran
     feed_lock = threading.Lock()
 
     def run_event(ev: dict) -> None:
         try:
             surface.on_event(ev)
-        except Exception as e:
-            log.exception("event %s failed", ev["id"])
-            app.client.chat_postMessage(channel=channel, text=f"{ev['type']} 처리 중 오류가 났습니다: {str(e)[:200]}")
+        except Exception:
+            log.exception("event %s failed", ev["id"])  # details stay in the log, not in the DM
+            app.client.chat_postMessage(channel=channel, text=f"_{KIND.get(ev['type'], ev['type'])} 처리 중 오류가 나서 건너뛰었습니다. 자세한 내용은 실행 로그에 남겼습니다._")
 
     def play_next() -> bool:
         with feed_lock:
@@ -180,8 +183,14 @@ def main() -> None:
                 say(text="시나리오의 이벤트를 모두 지나왔습니다.")
             else:
                 explain_quiet(queue[cursor["i"] - 1], say)
+        elif text in ("도움말", "help"):
+            say(text=SCENARIO_HELP)
         else:
-            say(text="`다음`은 다음 이벤트를 진행하고, `상태`는 진행 상황을 보여 줍니다. 질문에는 그 메시지의 스레드에 답해 주세요.")
+            try:
+                surface.on_user_message(text)
+            except Exception:
+                log.exception("DM message failed")
+                say(text="_처리 중 오류가 났습니다. 자세한 내용은 실행 로그에 남겼습니다._")
 
     if args.live:
         def watch() -> None:

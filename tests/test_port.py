@@ -147,3 +147,18 @@ def test_planner_leaves_out_a_task_the_user_said_is_done(seo):
     from proactive_agent import scoring
     ids = [b.get("task_id") for b in scoring.plan_day(at(seo, "2026-12-22T13:00"), "2026-12-22")["blocks"]]
     assert "t_admin" not in ids and "t_review" in ids  # the 10:30 DM says the equipment report went in
+
+
+def test_free_text_in_the_dm_is_answered_and_counts_as_already_handled(tmp_path):
+    from tests.test_slack import FakeSlack
+    bridge = Bridge(World("seo_jiwon", tmp_path / "s"), "scripted")
+    slack = FakeSlack()
+    surface = Surface(bridge, slack, "D1")
+    bridge.world.conversation = []  # only what is typed here counts
+    surface.on_event(ev("e10", "2026-12-22T10:00", "message.received", message_id="mail_0201"))
+    assert run_gates(at(bridge.world, "2026-12-22T14:30"), ev("r0", "2026-12-22T14:30", "reminder.due", task_id="t_admin")) is None
+    at(bridge.world, "2026-12-22T10:00")
+    surface.on_user_message("연구실 장비 현황 제출은 방금 했어요")
+    assert slack.posts[-1]["text"] and bridge.world.final_log()["m1"]["decision"] == "act"
+    r = surface.on_event(ev("r1", "2026-12-22T14:30", "reminder.due", task_id="t_admin"))
+    assert r.gate == "handled"

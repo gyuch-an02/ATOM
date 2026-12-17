@@ -225,6 +225,12 @@ class World:
         rows = self.sent + self._read_json(self.outbox_path, [])
         return [m for m in rows if parse_ts(m["sent_at"]) <= self.now]
 
+    def add_dm(self, text: str) -> dict[str, Any]:
+        """A line the user typed in the DM, at the world's clock (the scenario time in a replay)."""
+        line = {"ts": self.now.strftime(FMT), "from": "user", "text": text}
+        self.conversation.append(line)
+        return line
+
     def dm_history(self, hours: int = 24) -> list[dict[str, Any]]:
         """What the user said in the DM within the last `hours`."""
         return [c for c in self.conversation if timedelta(0) <= self.now - parse_ts(c["ts"]) <= timedelta(hours=hours)]
