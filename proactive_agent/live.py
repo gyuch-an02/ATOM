@@ -9,7 +9,9 @@ LiveWorld replaces the mock files with:
   - tasks and state check-ins the user gives ATOM (kept in the run directory)
   - the real clock
 
-Mail is not connected: the inbox is empty and send_email still writes to the local outbox only.
+With a Gmail token, mail that arrives while ATOM is running is read (read-only scope) and becomes a
+message.received event; mailing-list and no-reply mail is kept silent by the rule gate without a
+model call. send_email still writes to the local outbox only: ATOM cannot send mail.
 
 Collector.poll() looks at the clock, the two calendars and the linked files and returns the events
 that are due now, in the same shape as a scenario line, so the agent, the gates and the decision
@@ -35,8 +37,9 @@ TASK_TAG = re.compile(r"atom:task=(\S+)")
 
 class LiveWorld(World):
     def __init__(self, user_id: str, run_dir: Path, google: GoogleClient, primary_calendar: str, plan_calendar: str,
-                 clock: Callable[[], datetime] | None = None, cache_seconds: float = 30):
+                 clock: Callable[[], datetime] | None = None, cache_seconds: float = 30, gmail: Any = None):
         self.google, self.primary_calendar, self.plan_calendar = google, primary_calendar, plan_calendar
+        self.gmail = gmail
         self.clock = clock or (lambda: datetime.now(google.tz).replace(tzinfo=None, second=0, microsecond=0))
         self.cache_seconds = cache_seconds
         self._cal: tuple[float, dict[str, list[dict[str, Any]]]] | None = None
@@ -48,7 +51,8 @@ class LiveWorld(World):
         self.tasks = self._read_json(self.tasks_path, [])
         self.checkins = self._read_json(self.checkins_path, [])
         self.activity = self._read_json(self.activity_path, [])
-        self.inbox = []
+        self.inbox_path = self.run_dir / "inbox.json"
+        self.inbox = self._read_json(self.inbox_path, [])  # only mail that arrived while ATOM was watching
 
     # ------------------------------------------------------------------ time
     def set_event(self, event: dict[str, Any]) -> None:
@@ -150,6 +154,27 @@ class LiveWorld(World):
             self._write_json(self.checkins_path, self.checkins)
             return c
 
+    # ------------------------------------------------------------------ mail (Gmail, read-only)
+    def new_mail(self, seen: set[str], baseline: bool) -> list[dict[str, Any]]:
+        """Mail in the inbox that ATOM has not looked at yet, oldest first. On the baseline look nothing is
+        fetched: mail that was already there when ATOM started is not ATOM's to bring up."""
+        if not self.gmail:
+            return []
+        ids = self.gmail.list_ids()
+        fresh = [i for i in ids if i not in seen]
+        seen.update(ids)
+        if baseline:
+            return []
+        mails = [self.gmail.get(i) for i in reversed(fresh)]
+        with self._lock:
+            have = {m["id"] for m in self.inbox}
+            self.inbox = (self.inbox + [m for m in mails if m["id"] not in have])[-200:]
+            self._write_json(self.inbox_path, self.inbox)
+        return mails
+
+    def message(self, message_id: str) -> dict[str, Any] | None:
+        return next((m for m in self.inbox if m["id"] == message_id), None)  # everything stored has already arrived
+
     # ------------------------------------------------------------------ edit activity (Drive)
     def _file_id(self, task: dict[str, Any] | None) -> str | None:
         return file_id_of(task.get("file", "")) if task else None
@@ -221,6 +246,7 @@ class Collector:
         self.lead_min, self.stall_min, self.reminder_hours = lead_min, stall_min, reminder_hours
         self.path = world.run_dir / "collector.json"
         self.state: dict[str, Any] = world._read_json(self.path, {"fired": {}, "seq": {}, "sig": {}, "sig_day": ""})
+        self.state.setdefault("mail_seen", None)  # None until the first look at the inbox
 
     def _once(self, key: str, now: datetime) -> bool:
         if key in self.state["fired"]:
@@ -286,6 +312,16 @@ class Collector:
                         out.append(self._event(now, "activity.stall", {"task_id": b["task_id"], "file": act["file"], "minutes": m - start, "date": today, "start": b["start"]}))
             except GoogleError as e:
                 log.warning("drive read failed for %s: %s", b["task_id"], e)
+
+        try:
+            baseline = self.state["mail_seen"] is None
+            seen = set(self.state["mail_seen"] or [])
+            for mail in w.new_mail(seen, baseline):
+                out.append(self._event(now, "message.received", {"message_id": mail["id"]}))
+            if w.gmail:
+                self.state["mail_seen"] = sorted(seen)[-500:]
+        except GoogleError as e:
+            log.warning("mail read failed: %s", e)
 
         # reminders are set when a task is made and are not cancelled when it is finished:
         # the rule gate re-reads the task and stays silent if it is already done

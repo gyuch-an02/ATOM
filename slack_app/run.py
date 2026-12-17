@@ -74,7 +74,11 @@ def main() -> None:
         from . import commands
         run_dir = ROOT / "outputs" / "live" / user  # kept between runs: tasks, memories and the decision log live here
         google = GoogleClient(key_file=os.environ["GOOGLE_SERVICE_ACCOUNT_FILE"], tz=os.environ.get("ATOM_TZ", "Asia/Seoul"))
-        world = LiveWorld(user, run_dir, google, os.environ["ATOM_PRIMARY_CALENDAR_ID"], os.environ["ATOM_PLAN_CALENDAR_ID"])
+        gmail = None
+        if os.environ.get("GMAIL_TOKEN_FILE"):
+            from proactive_agent.gmail_api import GmailClient
+            gmail = GmailClient(token_file=os.environ["GMAIL_TOKEN_FILE"], tz=os.environ.get("ATOM_TZ", "Asia/Seoul"))
+        world = LiveWorld(user, run_dir, google, os.environ["ATOM_PRIMARY_CALENDAR_ID"], os.environ["ATOM_PLAN_CALENDAR_ID"], gmail=gmail)
         world.calendar()  # fail now, with a clear message, if the calendars are not shared with the service account
         collector = Collector(world)
     else:

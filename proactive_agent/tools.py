@@ -5,6 +5,7 @@ act outside the agent (calendar writes, sending mail, sharing a file) are gated 
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from typing import Any, Literal
 
 from langchain_core.tools import StructuredTool
@@ -90,7 +91,11 @@ def make_tools(world: World) -> list[StructuredTool]:
         if not m:
             return _j({"error": "없는 메시지"})
         task = world.task(m.get("task_id", "")) if m.get("task_id") else None
+        due_assumed = None
         if task is None:
+            if not m.get("due"):  # real mail carries no due field: assume the end of the next day and say so
+                nxt = world.now + timedelta(days=1)
+                due_assumed = m["due"] = nxt.strftime("%Y-%m-%dT18:00")
             task = {"id": f"t_{message_id}", "title": m["subject"].replace(" 안내", "").replace(" 요청", ""), "type": "반복",
                     "importance": 0.3, "due": m["due"], "estimate_min": 30, "status": "open",
                     "created_at": m["received_at"], "source": message_id}
@@ -108,6 +113,7 @@ def make_tools(world: World) -> list[StructuredTool]:
         draft_allowed = "답장은 직접" not in prefs
         return _j({"message_id": message_id, "task_id": task["id"], "eisenhower": eis, "batch_slot": slot,
                    "draft_reply_allowed": draft_allowed,
+                   **({"due_assumed": due_assumed, "note": "메일에 마감이 적혀 있지 않아 다음 날 18:00으로 가정함. 사용자에게 가정이라고 밝힐 것"} if due_assumed else {}),
                    "preference_note": None if draft_allowed else "/memories/preferences.md: 행정 메일 답장은 직접 쓴다",
                    "evidence_ids": [message_id, task["id"], "state_map"] + ([] if draft_allowed else ["/memories/preferences.md"])})
 

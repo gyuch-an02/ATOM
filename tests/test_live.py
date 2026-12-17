@@ -237,3 +237,60 @@ def test_dm_commands(tmp_path):
     assert w.task(t["id"])["status"] == "done"
     assert commands.handle("안녕", w, c) is None
     assert LiveWorld("seo_jiwon", tmp_path / "live", g, "primary", "plan", clock=w.clock).tasks[0]["status"] == "done"  # kept on disk
+
+
+# ------------------------------------------------------------------ Gmail (read-only)
+import base64
+
+from proactive_agent.gmail_api import SCOPES, GmailClient
+
+
+def _raw(id_, sender, subject, body, extra_headers=(), labels=("INBOX",), ms=1797820080000, html=False):
+    data = base64.urlsafe_b64encode(body.encode()).decode().rstrip("=")
+    part = {"mimeType": "text/html" if html else "text/plain", "body": {"data": data}}
+    return {"id": id_, "threadId": "th" + id_, "internalDate": str(ms), "labelIds": list(labels), "snippet": body[:20],
+            "payload": {"mimeType": "multipart/alternative", "parts": [part],
+                        "headers": [{"name": "From", "value": sender}, {"name": "Subject", "value": subject}, *extra_headers]}}
+
+
+class FakeGmailSession:
+    def __init__(self, mails):
+        self.mails = {m["id"]: m for m in mails}
+
+    def get(self, url, params=None, timeout=None):
+        if url.endswith("/messages"):
+            return Res({"messages": [{"id": i} for i in reversed(list(self.mails))]})
+        return Res(self.mails[url.rsplit("/", 1)[1]])
+
+
+def test_gmail_is_read_only_and_maps_a_message():
+    assert SCOPES == ["https://www.googleapis.com/auth/gmail.readonly"]
+    s = FakeGmailSession([
+        _raw("m1", "행정실 <office@example.ac.kr>", "장비 현황 제출 요청", "12월 23일까지 제출해 주세요."),
+        _raw("m2", "News <newsletter@example.com>", "이번 주 소식", "<p>안녕하세요 <b>소식</b></p><style>x{}</style>", html=True,
+             extra_headers=[{"name": "List-Unsubscribe", "value": "<mailto:u@example.com>"}]),
+    ])
+    g = GmailClient(session=s)
+    assert g.list_ids() == ["m2", "m1"]
+    m1, m2 = g.get("m1"), g.get("m2")
+    assert (m1["id"], m1["subject"], m1["body"], m1["bulk"]) == ("mail_m1", "장비 현황 제출 요청", "12월 23일까지 제출해 주세요.", False)
+    assert m1["received_at"] == "2026-12-21T11:28"
+    assert m2["bulk"] and m2["body"] == "안녕하세요 소식"
+
+
+def test_new_mail_becomes_an_event_and_bulk_mail_is_silenced_without_the_model(tmp_path):
+    g, w, set_time = make(tmp_path, "2026-12-21T11:00")
+    s = FakeGmailSession([_raw("old", "a@example.com", "예전 메일", "이미 와 있던 메일")])
+    w.gmail = GmailClient(session=s)
+    c = Collector(w)
+    assert [e for e in c.poll() if e["type"] == "message.received"] == []  # mail already there is not brought up
+    s.mails["m1"] = _raw("m1", "행정실 <office@example.ac.kr>", "장비 현황 제출 요청", "제출해 주세요.")
+    s.mails["m2"] = _raw("m2", "no-reply@shop.example.com", "주문 안내", "배송이 시작되었습니다.")
+    set_time("11:30")
+    evs = [e for e in c.poll() if e["type"] == "message.received"]
+    assert [e["payload"]["message_id"] for e in evs] == ["mail_m1", "mail_m2"]
+    assert w.message("mail_m1")["subject"] == "장비 현황 제출 요청" and "mail_m1" in w.known_ids()
+    r = Bridge(w, "scripted").handle_event(evs[1])
+    assert (r.decision, r.gate, r.out) == ("silent", "prefilter", [])
+    set_time("11:31")
+    assert [e for e in c.poll() if e["type"] == "message.received"] == []  # each mail once

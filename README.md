@@ -54,7 +54,7 @@ DecisionAuditMiddleware (after_agent)
 ## 무엇이 실제이고 무엇이 대역인가
 
 - 실제로 동작하는 것: 이벤트 한 건이 들어오면 규칙 관문 → Deep Agent(도구 호출) → 승인 대기(interrupt) → 기억 쓰기 → 결정 기록까지 이어지는 흐름. `langgraph dev` 서버와 Agent Chat UI에서 승인·거절도 실제로 눌러 볼 수 있습니다. 온보딩 문항과 채점, 점수 계산도 코드로 돕니다.
-- 대역인 것: 재생에서는 이벤트가 `data/scenarios/two_days.jsonl`에 적힌 이틀치 시나리오이고, 캘린더·메일·편집 기록도 `data/world/`의 mock 파일입니다. 실제 시각, Google Calendar, Drive에서 이벤트를 만드는 수집기는 `--live` 방식에 있지만 가짜 응답으로만 테스트했고 실제 계정으로는 아직 확인하지 않았습니다. 메일은 어느 방식에서도 연결되어 있지 않습니다. 지금까지의 실행 결과는 대역 모델(`scripted`)로 만든 것이고, 실제 LLM으로는 아직 돌리지 않았습니다.
+- 대역인 것: 재생에서는 이벤트가 `data/scenarios/two_days.jsonl`에 적힌 이틀치 시나리오이고, 캘린더·메일·편집 기록도 `data/world/`의 mock 파일입니다. 실제 시각, Google Calendar, Drive에서 이벤트를 만드는 수집기는 `--live` 방식에 있지만 가짜 응답으로만 테스트했고 실제 계정으로는 아직 확인하지 않았습니다. 메일은 `--live` 방식에서 Gmail을 읽기만 하고(가짜 응답으로만 테스트), 어느 방식에서도 실제로 보내지 않습니다. 지금까지의 실행 결과는 대역 모델(`scripted`)로 만든 것이고, 실제 LLM으로는 아직 돌리지 않았습니다.
 - 편집 신호: 착수 정체 위험은 블록에 연결된 초안 파일 하나에서 블록 시작 뒤 바뀐 글자 수만 씁니다. 창 전환, 키 입력, 화면, 다른 앱은 보지 않습니다. 실제로 붙일 때도 그 파일의 크기·수정 시각만 읽는 방식을 전제로 합니다.
 
 ## 설치
@@ -136,7 +136,7 @@ ATOM이 Slack DM으로 먼저 말을 걸고, 캘린더 쓰기·메일·공유는
 python -m slack_app.run --live --user me
 ```
 
-`--live` 는 실제 시각, 내 Google Calendar(읽기만), ATOM 전용 Google Calendar(승인 후 쓰기), 할 일에 연결한 Drive 파일(글자 수 변화로 정체 감지, 승인 후 공유)을 씁니다. 준비와 명령은 `slack_app/README.md` 를 보세요. 심사용 재현에는 Slack도 Google도 필요 없습니다.
+`--live` 는 실제 시각, 내 Google Calendar(읽기만), ATOM 전용 Google Calendar(승인 후 쓰기), 할 일에 연결한 Drive 파일(글자 수 변화로 정체 감지, 승인 후 공유), Gmail(읽기 전용)을 씁니다. 준비와 명령은 `slack_app/README.md` 를 보세요. 심사용 재현에는 Slack도 Google도 필요 없습니다.
 
 ### 테스트
 
@@ -174,6 +174,7 @@ proactive_agent/
   onboarding.py    성향·크로노타입 문항, 채점, 프로필 쓰기, 터미널 CLI
   onboarding_graph.py  채팅 온보딩(langgraph dev의 onboarding 어시스턴트)
   google_api.py    Google Calendar, Drive REST (서비스 계정)
+  gmail_api.py     Gmail 읽기 전용
   live.py          실제 캘린더·파일·시계로 된 세계와 이벤트 수집기
   world.py         mock 세계(캘린더·할 일·메일·편집 기록·상태 체크)와 결정 로그
   testing/         테스트 대역 모델

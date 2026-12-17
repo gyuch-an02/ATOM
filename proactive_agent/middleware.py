@@ -56,6 +56,10 @@ def run_gates(world: World, ev: dict[str, Any]) -> dict[str, Any] | None:
     key = f'{t}:{json.dumps(p, sort_keys=True, ensure_ascii=False)}'
     if world.seen_within(key, 72):
         return {"decision": "silent", "gate": "prefilter", "reason": "72시간 안에 처리한 같은 내용", "evidence_ids": [ev["id"]]}
+    if t == "message.received":
+        mail = world.message(p.get("message_id", ""))
+        if mail and mail.get("bulk"):
+            return {"decision": "silent", "gate": "prefilter", "reason": "수신 거부 헤더가 있거나 발신 전용 주소에서 온 대량 메일", "evidence_ids": [ev["id"], mail["id"]]}
     # 2. re-read the source: already handled
     if t == "reminder.due":
         task = world.task(p.get("task_id", ""))

@@ -11,7 +11,7 @@ ATOM이 Slack DM으로 먼저 말을 걸고, 캘린더 쓰기·메일·공유는
 | 할 일 | mock | DM으로 알려 준 것 (`할 일 추가: …`) |
 | 편집 기록 | mock | 할 일에 연결한 Drive 파일의 글자 수 변화 |
 | 파일 공유 | mock 기록 | 승인 후 Drive 공유 |
-| 메일 | mock | 연결되어 있지 않음 (받은 메일 이벤트 없음, 보내기는 로컬 기록만) |
+| 메일 | mock | Gmail 읽기 전용 (새로 온 메일이 이벤트가 됨). 보내기는 로컬 기록만, 실제로 보내지 않음 |
 
 두 방식 모두 Slack DM 알림, 승인·거절 버튼, 거절 이유 입력, 스레드에 답하기, 판단 에이전트(Deep Agents)와 규칙 관문, 기억 쓰기, 결정 기록은 같은 코드로 돕니다.
 
@@ -55,8 +55,14 @@ ATOM_PRIMARY_CALENDAR_ID=내주소@gmail.com
 ATOM_PLAN_CALENDAR_ID=…@group.calendar.google.com
 ```
 
-7. 성향 프로필이 없으면 먼저 만듭니다: `python -m proactive_agent.onboarding ask --user me`
-8. 실행합니다: `python -m slack_app.run --live --user me`
+7. (선택) Gmail 읽기. 서비스 계정으로는 개인 Gmail을 읽을 수 없어서 본인 계정으로 한 번 동의합니다.
+   - Google Cloud 콘솔에서 Gmail API를 켜고, OAuth 동의 화면을 "외부, 테스트"로 만든 뒤 테스트 사용자에 본인 주소를 추가합니다.
+   - 사용자 인증 정보 → OAuth 클라이언트 ID → "데스크톱 앱"으로 만들고 JSON을 `private/gmail_client.json`에 둡니다.
+   - `python -m proactive_agent.gmail_api`를 실행해 브라우저에서 동의합니다. 권한은 읽기 전용(`gmail.readonly`) 하나이고, `private/gmail_token.json`이 생깁니다. 서버에서 돌릴 때는 PC에서 만든 토큰 파일을 서버의 `private/`로 옮깁니다.
+   - `.env`에 `GMAIL_TOKEN_FILE=private/gmail_token.json`을 적습니다.
+   - 동의 화면이 "테스트" 상태이면 Google이 토큰을 7일 뒤 만료시킵니다. 만료되면 위 명령을 다시 실행합니다.
+8. 성향 프로필이 없으면 먼저 만듭니다: `python -m proactive_agent.onboarding ask --user me`
+9. 실행합니다: `python -m slack_app.run --live --user me`
 
 ### 실시간 방식에서 ATOM이 스스로 알아채는 것
 
@@ -66,8 +72,11 @@ ATOM_PLAN_CALENDAR_ID=…@group.calendar.google.com
 | `block.upcoming` | 할 일이 연결된 블록 시작 30분 전 |
 | `activity.stall` | 블록이 시작되고 20분이 지났는데 연결된 Drive 파일이 그대로일 때 |
 | `calendar.synced` | 내 캘린더의 오늘·내일 일정이 생기거나 바뀌거나 지워졌을 때. 저장 시각만 바뀐 경우는 규칙 관문이 침묵으로 처리 |
+| `message.received` | ATOM이 켜진 뒤 받은편지함에 새 메일이 왔을 때. 수신 거부 헤더가 있거나 발신 전용 주소에서 온 메일은 규칙 관문이 모델을 부르지 않고 침묵으로 처리. 그 밖의 메일은 원문을 읽고, 할 일이 없으면 침묵 |
 | `reminder.due` | 마감 3시간 전. 이미 끝난 일이면 규칙 관문이 침묵으로 처리 |
 | `day.end` | 하루 마무리 시각(수면 시작 - 2시간) |
+
+메일은 최근 200통까지 본문 앞 4,000자를 `outputs/live/<사용자>/inbox.json`에 두고(저장소에 올라가지 않음), 모델이 판단할 때 그 본문이 모델 제공자와, LangSmith 추적을 켰다면 LangSmith로 전송됩니다. 실제 메일이 들어간 추적은 공개하지 마세요. 메일에 마감이 적혀 있지 않으면 다음 날 18:00으로 가정하고 가정이라고 밝힙니다.
 
 Drive 파일은 글자 수를 세려고 읽지만 내용은 저장하지 않고, 파일 이름, 수정 시각, 글자 수만 `outputs/live/<사용자>/`에 남깁니다.
 
@@ -99,6 +108,7 @@ slack_app/
   commands.py  실시간 방식의 DM 명령 (할 일, 마감, 체크인)
 proactive_agent/
   google_api.py  Google Calendar, Drive REST (서비스 계정)
+  gmail_api.py   Gmail 읽기 전용 (본인 동의 토큰)
   live.py        LiveWorld(실제 캘린더·파일·시계)와 Collector(이벤트 수집)
   manifest.yaml  Slack 앱 설정
 ```
@@ -111,5 +121,6 @@ proactive_agent/
 - 승인 카드에서 '고쳐서 승인'은 아직 없습니다. 승인과 거절만 됩니다.
 - 사용자 한 명, DM 하나만 다룹니다.
 - 실시간 방식의 편집 신호는 글자 수의 순증감이라, 같은 양을 지우고 쓴 경우는 수정 시각이 바뀐 것으로만 알아챕니다.
-- 실시간 방식에서 상태 지도는 온보딩의 사전값이고, 마무리 단계 감지(`task.polishing`)와 메일은 아직 수집하지 않습니다.
+- 실시간 방식에서 상태 지도는 온보딩의 사전값이고, 마무리 단계 감지(`task.polishing`)는 아직 수집하지 않습니다.
+- 메일은 읽기만 합니다. 회신 초안을 승인해도 실제로 보내지 않고 `outbox.json`에 기록만 남깁니다.
 - 하루 종일 일정은 읽지 않습니다.
