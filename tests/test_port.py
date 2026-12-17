@@ -209,3 +209,12 @@ def test_answers_to_the_user_do_not_count_toward_the_daily_cap(tmp_path):
     for i in range(8):
         w.log({"event_id": f"m{i}", "event_type": "user.message", "ts": "2026-12-21T09:00", "decision": "act", "message": "네"})
     assert delivered_today(w) == 0
+
+
+def test_undo_after_a_later_replan_reports_nothing_to_take_back(tmp_path):
+    w = at(World("seo_jiwon", tmp_path / "u"), "2026-12-21T09:00")
+    w.write_day_plan("2026-12-21", [{"start": "10:00", "end": "11:00", "title": "A"}], "plan_a")
+    w.write_day_plan("2026-12-21", [{"start": "10:00", "end": "12:00", "title": "B"}], "plan_b")
+    assert w.undo_day_plan("plan_a") is None
+    assert w.undo_day_plan("plan_b") == 1  # back to the state before B, which is A
+    assert [e["title"] for e in w.calendar()["day-plan"] if e["private"].get("plan_id") in ("plan_a", "plan_b")] == ["A"]

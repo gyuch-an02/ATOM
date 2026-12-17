@@ -176,7 +176,7 @@ class World:
             cal["day-plan"] = [e for e in cal["day-plan"] if stays(e)] + new
             self._write_json(self.calendar_path, cal)
             undo = self._read_json(self.undo_path, {})
-            undo[plan_id] = replaced
+            undo.setdefault(plan_id, replaced)  # a second write in the same event keeps the state before the first
             self._write_json(self.undo_path, undo)
             return [n["id"] for n in new]
 
@@ -196,6 +196,8 @@ class World:
             kept = [e for e in cal["day-plan"] if not (e.get("private", {}).get("plan_id") == plan_id and ahead(e))]
             back = [e for e in undo.pop(plan_id) if ahead(e)
                     and not any(k["date"] == e["date"] and e["start"] < k["end"] and k["start"] < e["end"] for k in kept)]
+            if len(kept) == len(cal["day-plan"]) and not back:
+                return None  # a later plan already replaced this one: nothing of it is left to take back
             cal["day-plan"] = kept + back
             self._write_json(self.calendar_path, cal)
             self._write_json(self.undo_path, undo)
