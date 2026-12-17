@@ -20,7 +20,8 @@ log = logging.getLogger("atom.slack")
 
 KIND = {"day.start": "하루 시작", "day.end": "하루 마무리", "block.upcoming": "블록 직전", "activity.stall": "착수 정체 감지",
         "message.received": "메일 도착", "state.checkin": "상태 체크", "deadline.changed": "마감 변경",
-        "task.polishing": "마무리 단계", "reminder.due": "알림 시각", "calendar.synced": "캘린더 재수집"}
+        "task.polishing": "마무리 단계", "reminder.due": "알림 시각", "calendar.synced": "캘린더 재수집",
+        "calendar.ended": "보류했던 일 (일정 끝남)", "work.start": "보류했던 일 (업무 시작)", "sleep.end": "보류했던 일 (수면 보호 끝)"}
 
 
 class Surface:
@@ -49,6 +50,24 @@ class Surface:
             return
         log.info("%s decision=%s approval=%s %s%s", r.event_id, r.decision, r.approval,
                  f"gate={r.gate} " if r.gate else "", r.reason)
+        if not r.out:
+            return
+        try:
+            self._show(r)
+        except Exception as e:  # the decision stands, but the log must not count it as seen by the user
+            log.exception("%s: Slack delivery failed", r.event_id)
+            self._mark_delivered(r.event_id, False, type(e).__name__)
+            return
+        self._mark_delivered(r.event_id, True)
+
+    def _mark_delivered(self, event_id: str, ok: bool, error: str = "") -> None:
+        """Append a full copy of the event's last record with the delivery outcome (the last line per event wins)."""
+        world = self.bridge.world
+        rec = world.final_log().get(event_id)
+        if rec:
+            world.log(dict(rec, delivered=ok, **({"delivery_error": error} if error else {})))
+
+    def _show(self, r: Result) -> None:
         for o in r.out:
             if isinstance(o, Approval):
                 blocks = self._header(o.event_id) + approval_blocks(o)

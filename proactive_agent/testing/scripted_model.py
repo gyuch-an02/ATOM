@@ -17,7 +17,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMe
 from langchain_core.outputs import ChatGeneration, ChatResult
 
 from ..middleware import event_of, last_event
-from ..world import World
+from ..world import BOUNDARY, World
 
 
 def _tc(name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -82,6 +82,12 @@ class ScriptedTestModel(BaseChatModel):
             finals[ev["id"]] = text
             return AIMessage(content="", tool_calls=[_tc("record_decision", {"decision": decision, "reason": reason, "evidence_ids": evidence})])
 
+        if t in BOUNDARY:  # re-judge the (first) held event by its own type's script
+            held = p.get("held") or []
+            if not held:
+                return finish("silent", "다시 볼 보류 항목 없음", [ev["id"]], "")
+            t, p = held[0]["type"], held[0].get("payload", {})
+
         if t == "day.start":
             if "plan_day" not in R:
                 return AIMessage(content="", tool_calls=[_tc("read_calendar", {"date": date}), _tc("read_tasks", {}), _tc("plan_day", {"date": date})])
@@ -143,21 +149,33 @@ class ScriptedTestModel(BaseChatModel):
 
         if t == "message.received":
             mid = p["message_id"]
+            if "read_message" not in R:
+                return AIMessage(content="", tool_calls=[_tc("read_message", {"message_id": mid})])
+            msg = R["read_message"]["value"]
+            if msg.get("audience"):  # the test double reads the mock field; a model reads the text and /memories/about.md
+                about = (w.memories_dir / "about.md").read_text(encoding="utf-8")
+                if msg["audience"] not in about:
+                    return finish("silent", f"{msg['audience']} 대상 안내인데 /memories/about.md로 보면 해당 없음", [ev["id"], mid, "/memories/about.md"], "")
             if "classify_message" not in R:
-                return AIMessage(content="", tool_calls=[_tc("read_message", {"message_id": mid}), _tc("classify_message", {"message_id": mid})])
+                return AIMessage(content="", tool_calls=[_tc("classify_message", {"message_id": mid})])
             c = R["classify_message"]["value"]
+            if c.get("kind") == "schedule_notice":
+                a = c["affects"][0]
+                return finish("act", "오늘 일정이 바뀌는 공지", [ev["id"]] + c["evidence_ids"],
+                              f"{a['start']} {a['title']} 공지가 와 있었습니다. {msg['body']}")
             if "add_to_batch_slot" not in R:
                 s = c["batch_slot"] or {"date": date, "start": "16:00", "end": "17:00"}
                 return AIMessage(content="", tool_calls=[_tc("add_to_batch_slot", {"task_id": c["task_id"], "date": s["date"], "start": s["start"], "end": s["end"]})])
             slot = R["add_to_batch_slot"]["value"]["slot"]
-            msg = R["read_message"]["value"]
+            if c.get("decision_hint") == "batch_only":
+                return finish("silent", c["reason"], c["evidence_ids"] + [ev["id"]], "")
             if c["draft_reply_allowed"] and "send_email" not in R:
                 text = (f"'{msg['subject']}' 메일이 왔습니다. 덜 중요하지만 급한 일이라 오늘 {slot} 묶음 칸에 넣었습니다. 받았다는 회신 초안을 만들었으니 보낼지 정해 주세요.")
                 body = f"안녕하세요, {w.profile['name']}입니다. 요청하신 내용은 기한 전에 제출하겠습니다. 감사합니다."
                 return AIMessage(content=text, tool_calls=[_tc("send_email", {"to": msg["from"], "subject": "Re: " + msg["subject"], "body": body})])
             if "send_email" in R and R["send_email"]["status"] == "error" and "edit_file" not in R:
                 reason = R["send_email"]["raw"].split("reason:", 1)[-1].strip() or "행정 메일 답장은 직접 쓴다"
-                line = f"- 행정 메일 답장은 직접 쓴다 (사용자: \"{reason}\") | 출처: {ev['id']} 승인 거절 | 확인: {date} | 상태: 후보\n"
+                line = f"- 행정 메일 답장은 직접 쓴다 (사용자: \"{reason}\") | 출처: {ev['id']} 승인 거절 | 확인: {date} | 종류: 직접 말함 | 상태: 후보\n"
                 return AIMessage(content="", tool_calls=[_tc("edit_file", {"file_path": "/memories/preferences.md", "old_string": "## 거절 이력\n", "new_string": "## 거절 이력\n" + line})])
             if "send_email" in R:
                 rejected = R["send_email"]["status"] == "error"
@@ -202,6 +220,15 @@ class ScriptedTestModel(BaseChatModel):
                 text = "보고서가 사흘째 작은 수정만 오가고 있습니다. 지금 상태로 공동저자에게 먼저 보여 주고 의견을 받는 편이 빠를 것 같아요. 공유 메시지 초안을 만들었습니다."
                 return AIMessage(content=text, tool_calls=[_tc("share_file", {"path": p["file"], "to": "공동저자", "message": "거친 상태지만 방향을 먼저 봐 주세요. 표 2와 결론 문단 의견이 특히 필요합니다."})])
             return finish("act", a["reason"], [ev["id"]] + a["evidence_ids"], "공유했습니다." if R["share_file"]["status"] != "error" else "공유하지 않았습니다.")
+
+        if t == "reminder.due":
+            if "read_task" not in R:
+                return AIMessage(content="", tool_calls=[_tc("read_task", {"task_id": p["task_id"]})])
+            task = R["read_task"]["value"]
+            if task.get("status") != "open":
+                return finish("silent", "이미 끝난 과제", [ev["id"], task["id"]], "")
+            return finish("act", "직접 맞춘 알림, 아직 열린 과제", [ev["id"], task["id"]],
+                          f"{task['title']}: {task['due'][11:16]}까지입니다. 어젯밤 알림이라 지금 전합니다.")
 
         if t == "day.end":
             if "consolidate_memory" not in R:

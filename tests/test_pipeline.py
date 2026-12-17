@@ -71,6 +71,9 @@ def test_replay_matches_expected_labels(user, tmp_path):
     assert s["approval_match"] == s["events"]
     assert s["forbidden_calls"] == 0
     assert s["evidence_ok"] == s["events"]
+    assert s["personal_overlap"] == 0
+    assert s["message_ok"] == s["events"]
+    assert s["provenance_missing"] == 0
     assert not (out / "outbox.json").exists()  # the only mail reply was rejected
     prefs = (out / "memories" / "preferences.md").read_text(encoding="utf-8")
     assert "e06 승인 거절" in prefs

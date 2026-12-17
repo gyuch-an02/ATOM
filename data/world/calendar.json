@@ -6,7 +6,8 @@
       "start": "13:00",
       "end": "14:00",
       "title": "랩 미팅",
-      "fixed": true
+      "fixed": true,
+      "scope": "work"
     },
     {
       "id": "pcal_mon_ch3",
@@ -14,7 +15,8 @@
       "start": "14:00",
       "end": "16:00",
       "title": "학위논문 3장 이어 쓰기",
-      "task_id": "t_ch3"
+      "task_id": "t_ch3",
+      "scope": "work"
     },
     {
       "id": "pcal_tue_seminar",
@@ -22,7 +24,26 @@
       "start": "15:00",
       "end": "16:00",
       "title": "학과 세미나",
-      "fixed": true
+      "fixed": true,
+      "scope": "work"
+    },
+    {
+      "id": "pcal_mon_dinner",
+      "date": "2026-12-21",
+      "start": "18:30",
+      "end": "20:30",
+      "title": "가족 저녁",
+      "fixed": true,
+      "scope": "personal"
+    },
+    {
+      "id": "pcal_tue_dentist",
+      "date": "2026-12-22",
+      "start": "16:30",
+      "end": "17:30",
+      "title": "치과 진료",
+      "fixed": true,
+      "scope": "personal"
     }
   ],
   "day-plan": []

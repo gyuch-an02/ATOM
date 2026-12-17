@@ -62,6 +62,7 @@
     "due": "2026-12-23T09:00",
     "estimate_min": 15,
     "status": "open",
-    "created_at": "2026-12-15T09:00"
+    "created_at": "2026-12-15T09:00",
+    "reminder_set_by": "user"
   }
 ]

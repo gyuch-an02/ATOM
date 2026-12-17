@@ -34,7 +34,7 @@ APPROVAL = {
                    "description": "파일을 다른 사람과 공유하는 일은 승인한 뒤에만 실행합니다."},
 }
 
-DEFAULT_MODEL = "anthropic:claude-sonnet-5-5"
+DEFAULT_MODEL = "google_genai:gemini-4-hydrogen"
 
 
 def load_model(spec: str | None, world: World) -> Any:
@@ -45,8 +45,8 @@ def load_model(spec: str | None, world: World) -> Any:
         return ScriptedTestModel(world=world)
     from langchain.chat_models import init_chat_model
     world.model_name = spec
-    # Newer Anthropic models accept only the default temperature, and refuse the request otherwise.
-    kwargs = {} if spec.startswith("anthropic:") else {"temperature": 0}
+    # Newer Anthropic models refuse a non-default temperature; Gemini 3+ is tuned for its default and may loop below it.
+    kwargs = {} if spec.startswith(("anthropic:", "google_genai:")) else {"temperature": 0}
     return init_chat_model(spec, **kwargs)
 
 
@@ -65,7 +65,7 @@ def build_agent(world: World, model: str | None = None, checkpointer: Any = None
         middleware=[EventGateMiddleware(world), DecisionAuditMiddleware(world)],
         interrupt_on=APPROVAL,
         backend=backend,
-        memory=["/memories/index.md", "/memories/preferences.md"],
+        memory=["/memories/index.md", "/memories/about.md", "/memories/preferences.md"],
         checkpointer=checkpointer,
         name="proactive-agent",
     )

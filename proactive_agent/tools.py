@@ -11,9 +11,10 @@ from typing import Any, Literal
 from langchain_core.tools import StructuredTool
 
 from . import scoring
-from .world import World, hm_to_min
+from .world import World, hm_to_min, parse_ts
 
 GATED = ("write_calendar", "send_email", "share_file")
+REACTANCE_HIGH = 70  # onboarding reactance score from which optional notices back off after a rejection
 
 
 def _j(obj: Any) -> str:
@@ -86,11 +87,24 @@ def make_tools(world: World) -> list[StructuredTool]:
 
     def classify_message(message_id: str) -> str:
         """Classify an incoming request with the Eisenhower matrix, pick the next routine slot today,
-        and say whether drafting a reply is allowed by the user's stored preferences."""
+        and say whether drafting a reply is allowed by the user's stored preferences.
+        kind='schedule_notice' means the mail changes one of the user's work events today or tomorrow (no task).
+        decision_hint is notify, or batch_only when the user recently rejected a proposal and resists
+        interventions, and the request is not due today: then put it in the batch slot and stay silent."""
         m = world.message(message_id)
         if not m:
             return _j({"error": "없는 메시지"})
         task = world.task(m.get("task_id", "")) if m.get("task_id") else None
+        if task is None and not m.get("due"):
+            # a notice that moves one of the user's work events today or tomorrow: tell it, no task
+            days = [world.today(), (world.now + timedelta(days=1)).strftime("%Y-%m-%d")]
+            text = m["subject"] + " " + m.get("body", "")
+            hit = [e for d in days for e in world.events_on(d)
+                   if e["calendar"] == "primary" and e.get("scope") != "personal" and e["title"] in text]
+            if hit:
+                return _j({"message_id": message_id, "kind": "schedule_notice", "decision_hint": "notify",
+                           "affects": [{k: e[k] for k in ("id", "date", "start", "end", "title")} for e in hit],
+                           "evidence_ids": [message_id] + [e["id"] for e in hit]})
         due_assumed = None
         if task is None:
             if not m.get("due"):  # real mail carries no due field: assume the end of the next day and say so
@@ -110,12 +124,19 @@ def make_tools(world: World) -> list[StructuredTool]:
                 slot = {"date": world.today(), "start": s["start"], "end": s["end"], "cell": "반복"}
                 break
         prefs = (world.memories_dir / "preferences.md").read_text(encoding="utf-8")
-        draft_allowed = "답장은 직접" not in prefs
+        rejected = [r for r in world.final_log().values() if r.get("approval") == "rejected"]
+        draft_allowed = "답장은 직접" not in prefs and not any("send_email" in r.get("gated", []) for r in rejected)
+        recent = [r for r in rejected if world.now - parse_ts(r["ts"]) <= timedelta(hours=48)]
+        re_score = world.profile["dims"]["reactance"]
+        backoff = re_score >= REACTANCE_HIGH and bool(recent) and task["due"][:10] != world.today()
+        hint = {"decision_hint": "batch_only", "reason": f"개입 반발 {re_score}이고 {recent[-1]['event_id']}에서 거절한 지 48시간이 안 됐으며 오늘 마감이 아님: 묶음 칸에만 넣고 알리지 않음"} \
+            if backoff else {"decision_hint": "notify"}
         return _j({"message_id": message_id, "task_id": task["id"], "eisenhower": eis, "batch_slot": slot,
-                   "draft_reply_allowed": draft_allowed,
+                   "draft_reply_allowed": draft_allowed, **hint,
                    **({"due_assumed": due_assumed, "note": "메일에 마감이 적혀 있지 않아 다음 날 18:00으로 가정함. 사용자에게 가정이라고 밝힐 것"} if due_assumed else {}),
                    "preference_note": None if draft_allowed else "/memories/preferences.md: 행정 메일 답장은 직접 쓴다",
-                   "evidence_ids": [message_id, task["id"], "state_map"] + ([] if draft_allowed else ["/memories/preferences.md"])})
+                   "evidence_ids": [message_id, task["id"], "state_map"] + ([] if draft_allowed else ["/memories/preferences.md"])
+                   + ([r["event_id"] for r in recent] + ["profile"] if backoff else [])})
 
     def add_to_batch_slot(task_id: str, date: str, start: str, end: str) -> str:
         """Put a task into a routine batch slot in today's plan file (an internal output, not the calendar)."""

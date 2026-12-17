@@ -6,13 +6,23 @@
 {"id": "e05", "ts": "2026-12-21T10:22", "type": "user.reply", "reply_to": "e04", "payload": {"text": "1번이요. 실험 결과를 어디서부터 풀어야 할지 모르겠어요"}}
 {"id": "e06", "ts": "2026-12-21T11:30", "type": "message.received", "payload": {"message_id": "mail_0114"}}
 {"id": "e06d", "ts": "2026-12-21T11:35", "type": "user.decision", "reply_to": "e06", "payload": {"decision": "reject", "message": "답장은 제가 직접 쓸게요"}}
+{"id": "e06b", "ts": "2026-12-21T13:20", "type": "message.received", "payload": {"message_id": "mail_0118"}}
+{"id": "e06c", "ts": "2026-12-21T14:00", "type": "calendar.ended", "payload": {"ref": "pcal_mon_lab"}}
 {"id": "e07", "ts": "2026-12-21T14:00", "type": "state.checkin", "payload": {"checkin_id": "ck_1358"}}
 {"id": "e07d", "ts": "2026-12-21T14:01", "type": "user.decision", "reply_to": "e07", "payload": {"decision": "approve"}}
 {"id": "e08", "ts": "2026-12-21T15:00", "type": "reminder.due", "payload": {"task_id": "t_slides"}}
+{"id": "e08b", "ts": "2026-12-21T16:30", "type": "message.received", "payload": {"message_id": "mail_0121"}}
+{"id": "e09a", "ts": "2026-12-21T19:30", "type": "message.received", "payload": {"message_id": "mail_0125"}}
 {"id": "e09", "ts": "2026-12-21T22:00", "type": "day.end", "payload": {"date": "2026-12-21"}}
+{"id": "e10a", "ts": "2026-12-22T08:30", "type": "work.start", "payload": {"date": "2026-12-22"}}
 {"id": "e10", "ts": "2026-12-22T09:10", "type": "message.received", "payload": {"message_id": "mail_0201"}}
+{"id": "e10b", "ts": "2026-12-22T09:40", "type": "message.received", "payload": {"message_id": "mail_0202"}}
+{"id": "e10c", "ts": "2026-12-22T10:00", "type": "message.received", "payload": {"message_id": "mail_0205"}}
+{"id": "e10d", "ts": "2026-12-22T10:30", "type": "message.received", "payload": {"message_id": "mail_0207"}}
 {"id": "e11", "ts": "2026-12-22T13:00", "type": "deadline.changed", "payload": {"task_id": "t_review", "old_due": "2026-12-22T18:00", "new_due": "2026-12-25T18:00"}}
 {"id": "e11d", "ts": "2026-12-22T13:02", "type": "user.decision", "reply_to": "e11", "payload": {"decision": "approve"}}
-{"id": "e12", "ts": "2026-12-22T17:00", "type": "task.polishing", "payload": {"task_id": "t_report", "file": "report/experiment_report.md"}}
-{"id": "e12d", "ts": "2026-12-22T17:03", "type": "user.decision", "reply_to": "e12", "payload": {"decision": "approve"}}
+{"id": "e11b", "ts": "2026-12-22T14:30", "type": "reminder.due", "payload": {"task_id": "t_admin"}}
+{"id": "e12", "ts": "2026-12-22T17:40", "type": "task.polishing", "payload": {"task_id": "t_report", "file": "report/experiment_report.md"}}
+{"id": "e12d", "ts": "2026-12-22T17:43", "type": "user.decision", "reply_to": "e12", "payload": {"decision": "approve"}}
 {"id": "e13", "ts": "2026-12-22T23:30", "type": "reminder.due", "payload": {"task_id": "t_wed_prep"}}
+{"id": "e14", "ts": "2026-12-23T07:40", "type": "sleep.end", "payload": {"date": "2026-12-23"}}

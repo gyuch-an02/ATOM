@@ -238,6 +238,8 @@ def build_profile(record: dict[str, Any]) -> dict[str, Any]:
         "sleep": {"start": a[34]["sleep"], "end": a[34]["wake"]},
         "chronotype": chrono,
         "replan_cap_per_day": record.get("replan_cap_per_day", 2),
+        "work_hours": record.get("work_hours", {"start": "08:30", "end": "19:00"}),
+        "daily_message_cap": record.get("daily_message_cap", 8),
         "timezone": record.get("timezone", "Asia/Seoul"),
         "source": {"kind": record.get("kind", "onboarding"), "answers": "onboarding.json", "answered_at": record["answered_at"]},
     }

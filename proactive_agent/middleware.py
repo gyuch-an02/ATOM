@@ -14,16 +14,57 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import timedelta
 from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware, AgentState, hook_config
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from .tools import GATED
-from .world import World, hm_to_min, parse_ts
+from .world import BOUNDARY, World, content_key, hm_to_min, parse_ts, shares, terms
 
 EVENT_RE = re.compile(r"\[event\]\s*(\{.*\})", re.S)
 TIMESTAMP_ONLY = {"synced_at", "etag", "updated"}
+NOT_INTERRUPTING = ("day.start", "day.end") + BOUNDARY  # scheduled by the agent itself or re-judging held items
+def _addr(s: str) -> str:
+    m = re.search(r"<([^>]+)>", s)
+    return (m.group(1) if m else s).strip().lower()
+
+
+def _next_at(world: World, hm: str) -> str:
+    """The next time the clock reads hm, today or tomorrow."""
+    day = world.now if hm_to_min(world.now.strftime("%H:%M")) < hm_to_min(hm) else world.now + timedelta(days=1)
+    return f"{day.strftime('%Y-%m-%d')}T{hm}"
+
+
+def protected_until(world: World, ev: dict[str, Any]) -> tuple[str, str] | None:
+    """(until, reason) when now is sleep, a fixed work event, or personal time (a personal event or outside work hours)."""
+    sleep = world.profile.get("sleep", {"start": "23:00", "end": "07:30"})
+    m = hm_to_min(world.now.strftime("%H:%M"))
+    if (m >= hm_to_min(sleep["start"]) or m < hm_to_min(sleep["end"])) and ev["type"] != "day.end":
+        return _next_at(world, sleep["end"]), f"수면 보호 시간({sleep['start']}–{sleep['end']}), 끝나면 다시 판단"
+    if ev["type"] in NOT_INTERRUPTING:
+        return None
+    work = world.profile.get("work_hours", {"start": "08:30", "end": "19:00"})
+    ws, we = hm_to_min(work["start"]), hm_to_min(work["end"])
+    now_events = [e for e in world.events_on(world.today()) if e["calendar"] == "primary" and e.get("fixed")
+                  and hm_to_min(e["start"]) <= m < hm_to_min(e["end"])]
+    personal = next((e for e in now_events if e.get("scope") == "personal"), None)
+    if m < ws or m >= we:
+        return _next_at(world, work["start"]), f"업무 시간({work['start']}–{work['end']}) 밖{'이자 개인 일정 중' if personal else ''}, 다음 업무 시작에 다시 판단"
+    if personal:
+        end = personal["end"] if hm_to_min(personal["end"]) < we else None
+        return (f"{world.today()}T{end}" if end else _next_at(world, work["start"])), "개인 일정 중, 끝나면 다시 판단"
+    meeting = next(iter(now_events), None)
+    if meeting:
+        return f"{world.today()}T{meeting['end']}", f"{meeting['title']} 중({meeting['start']}–{meeting['end']}), 끝나면 다시 판단"
+    return None
+
+
+def delivered_today(world: World) -> int:
+    return sum(1 for r in world.final_log().values()
+               if r.get("ts", "")[:10] == world.today() and r.get("decision") in ("act", "ask")
+               and (r.get("message") or "").strip() and r.get("delivered") is not False)
 
 
 def event_of(msg: HumanMessage) -> dict[str, Any] | None:
@@ -48,6 +89,10 @@ def run_gates(world: World, ev: dict[str, Any]) -> dict[str, Any] | None:
     t, p = ev["type"], ev.get("payload", {})
     if t in ("user.reply", "user.decision"):
         return None
+    if t in BOUNDARY:
+        if not p.get("held"):
+            return {"decision": "silent", "gate": "boundary", "reason": "다시 볼 보류 항목 없음", "evidence_ids": [ev["id"]]}
+        return None
     # 1. prefilter: timestamp-only re-collection and duplicates (no LLM)
     if t == "calendar.synced":
         changed = set(p.get("fields_changed", []))
@@ -56,22 +101,31 @@ def run_gates(world: World, ev: dict[str, Any]) -> dict[str, Any] | None:
     key = f'{t}:{json.dumps(p, sort_keys=True, ensure_ascii=False)}'
     if world.seen_within(key, 72):
         return {"decision": "silent", "gate": "prefilter", "reason": "72시간 안에 처리한 같은 내용", "evidence_ids": [ev["id"]]}
-    if t == "message.received":
-        mail = world.message(p.get("message_id", ""))
-        if mail and mail.get("bulk"):
-            return {"decision": "silent", "gate": "prefilter", "reason": "수신 거부 헤더가 있거나 발신 전용 주소에서 온 대량 메일", "evidence_ids": [ev["id"], mail["id"]]}
-    # 2. re-read the source: already handled
+    mail = world.message(p.get("message_id", "")) if t == "message.received" else None
+    if mail and mail.get("bulk"):
+        return {"decision": "silent", "gate": "prefilter", "reason": "수신 거부 헤더가 있거나 발신 전용 주소에서 온 대량 메일", "evidence_ids": [ev["id"], mail["id"]]}
+    if mail and world.seen_within(content_key(mail), 72):
+        return {"decision": "silent", "gate": "prefilter", "reason": "72시간 안에 받은 메일과 같은 내용의 재발송", "evidence_ids": [ev["id"], mail["id"]]}
+    # 2. personal mail stays out of the work lane
+    if mail and mail.get("mailbox") == "personal":
+        return {"decision": "silent", "gate": "scope", "reason": "개인 메일함으로 온 개인 연락, 업무로 만들지 않음", "evidence_ids": [ev["id"], mail["id"]]}
+    # 3. re-read the source: already handled (task done, a reply in the sent box, said so in the DM)
     if t == "reminder.due":
         task = world.task(p.get("task_id", ""))
         if task and task["status"] == "done":
             return {"decision": "silent", "gate": "reread", "reason": f"원본을 다시 읽으니 이미 끝난 과제({task['done_at']})", "evidence_ids": [ev["id"], task["id"]]}
-    # 3. protection rules
-    sleep = world.profile.get("sleep", {"start": "23:00", "end": "07:30"})
-    m = hm_to_min(world.now.strftime("%H:%M"))
-    s0, s1 = hm_to_min(sleep["start"]), hm_to_min(sleep["end"])
-    asleep = m >= s0 or m < s1
-    if asleep and t not in ("day.end",):
-        return {"decision": "hold", "gate": "protect", "reason": f"수면 보호 시간({sleep['start']}–{sleep['end']}), 다음 하루 시작에 다시 판단", "evidence_ids": [ev["id"], "profile"]}
+        said = world.said_done(task) if task else None
+        if said:
+            return {"decision": "silent", "gate": "handled", "reason": f"{said['ts'][11:]} DM에서 이미 했다고 말함: {said['text']}", "evidence_ids": [ev["id"], task["id"]]}
+    if mail:
+        sent = next((s for s in reversed(world.sent_mail()) if _addr(s["to"]) == _addr(mail["from"])
+                     and world.now - parse_ts(s["sent_at"]) <= timedelta(days=7) and shares(terms(mail["subject"]), s["subject"])), None)
+        if sent:
+            return {"decision": "silent", "gate": "handled", "reason": f"보낸 편지함에 {sent['sent_at'][11:]} 회신({sent['subject']})이 있음", "evidence_ids": [ev["id"], mail["id"]]}
+    # 4. protection: hold until the window ends, then a boundary event brings it back
+    prot = protected_until(world, ev)
+    if prot:
+        return {"decision": "hold", "gate": "protect", "reason": prot[1], "until": prot[0], "evidence_ids": [ev["id"], "profile"]}
     if t in ("deadline.changed", "state.checkin"):
         cap = world.profile.get("replan_cap_per_day", 2)
         n = sum(1 for r in world.final_log().values()
@@ -79,6 +133,9 @@ def run_gates(world: World, ev: dict[str, Any]) -> dict[str, Any] | None:
                 and r.get("approval") == "approved" and r.get("event_type") != "day.start")
         if n >= cap:
             return {"decision": "hold", "gate": "protect", "reason": f"오늘 재계획 {n}번으로 한도 도달", "evidence_ids": [ev["id"], "profile"]}
+    cap = world.profile.get("daily_message_cap")
+    if cap and t not in NOT_INTERRUPTING and delivered_today(world) >= cap:
+        return {"decision": "silent", "gate": "cap", "reason": f"오늘 보낸 메시지 {cap}건으로 하루 상한 도달", "evidence_ids": [ev["id"], "profile"]}
     return None
 
 
@@ -100,6 +157,11 @@ class EventGateMiddleware(AgentMiddleware):
         key = f'{ev["type"]}:{json.dumps(ev.get("payload", {}), sort_keys=True, ensure_ascii=False)}'
         if ev["type"] not in ("user.reply", "user.decision"):
             self.world.mark_seen(key)
+        mail = self.world.message(ev.get("payload", {}).get("message_id", "")) if ev["type"] == "message.received" else None
+        if mail:
+            self.world.mark_seen(content_key(mail))
+        if gate and gate.get("until"):
+            self.world.add_hold(ev, gate["until"], gate["reason"])
         if gate:
             self.world.log({"event_id": ev["id"], "event_type": ev["type"], "ts": ev["ts"], "decision": gate["decision"],
                             "approval": "none", "reason": gate["reason"], "evidence_ids": gate["evidence_ids"],
@@ -135,7 +197,12 @@ class DecisionAuditMiddleware(AgentMiddleware):
             else:
                 approval = "approved" if approval != "rejected" else approval
         final = next((m for m in reversed(tail) if isinstance(m, AIMessage) and not m.tool_calls), None)
-        text = final.content if final and isinstance(final.content, str) else ""
+        personal = [e for e in self.world.calendar()["primary"] if e.get("scope") == "personal"]
+        proposed = [(b.get("date") or tc["args"].get("date"), b) for tc in gated if tc["name"] == "write_calendar"
+                    for b in tc["args"].get("blocks", []) if b.get("cell") not in ("고정", "내 일정")]
+        overlap = sum(1 for d, b in proposed for e in personal if d == e["date"] and b["start"] < e["end"] and e["start"] < b["end"])
+        usage = {k: sum((m.usage_metadata or {}).get(k, 0) for m in tail if isinstance(m, AIMessage)) for k in ("input_tokens", "output_tokens")}
+        text = final.text if final else ""  # .text joins content blocks (Gemini returns a list, not a str)
         if decision_call:
             decision = decision_call["args"].get("decision", "act")
             reason = decision_call["args"].get("reason", "")
@@ -155,13 +222,14 @@ class DecisionAuditMiddleware(AgentMiddleware):
             edited = any(tc["name"] in ("edit_file", "write_file") and "preferences" in json.dumps(tc["args"], ensure_ascii=False) for tc in calls)
             if not edited:
                 pref = self.world.memories_dir / "preferences.md"
-                line = f"- {rejected_reason or '거절된 행동은 다시 제안하지 않는다'} | 출처: {ev['id']} 승인 거절 | 확인: {self.world.today()} | 상태: 후보\n"
+                line = f"- {rejected_reason or '거절된 행동은 다시 제안하지 않는다'} | 출처: {ev['id']} 승인 거절 | 확인: {self.world.today()} | 종류: 직접 말함 | 상태: 후보\n"
                 pref.write_text(pref.read_text(encoding="utf-8").rstrip("\n") + "\n" + line, encoding="utf-8")
                 memory_fallback = True
         self.world.log({
             "event_id": ev["id"], "event_type": ev["type"], "ts": ev["ts"], "decision": decision, "approval": approval,
             "reason": reason, "evidence_ids": evidence, "evidence_ok": not missing, "missing_evidence": missing,
             "gate": None, "llm_called": True, "tools": [tc["name"] for tc in calls], "gated": [tc["name"] for tc in gated],
-            "message": text, "model": self.world.model_name, "memory_fallback": memory_fallback,
+            "message": text, "model": self.world.model_name, "memory_fallback": memory_fallback, "usage": usage,
+            "personal_overlap": overlap,
         })
         return None

@@ -12,7 +12,9 @@ tagging every event with private properties (plan id, block id, state cell).
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import shutil
 import threading
 from dataclasses import dataclass, field
@@ -28,6 +30,26 @@ FMT = "%Y-%m-%dT%H:%M"
 
 def parse_ts(ts: str) -> datetime:
     return datetime.strptime(ts[:16], FMT)
+
+
+BOUNDARY = ("calendar.ended", "work.start", "sleep.end")
+STOP_TERMS = {"re", "fw", "fwd", "재요청", "안내", "요청"}
+DONE_RE = re.compile(r"냈|했|완료|보냈|끝")
+NOT_DONE_RE = re.compile(r"못|안 ?했|아직|안 냈")
+
+
+def terms(text: str) -> set[str]:
+    return {w for w in re.findall(r"[0-9A-Za-z가-힣]{2,}", text) if w.lower() not in STOP_TERMS}
+
+
+def shares(ts: set[str], text: str, k: int = 2) -> bool:
+    return sum(t in text for t in ts) >= k
+
+
+def content_key(mail: dict[str, Any]) -> str:
+    """Same sender, subject and body: a resend under a new message id."""
+    raw = "\n".join(str(mail.get(k, "")) for k in ("from", "subject", "body"))
+    return "mail:" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
 
 
 def hm_to_min(hm: str) -> int:
@@ -59,6 +81,9 @@ class World:
         self.inbox = self._load(DATA / "world" / "inbox.json")
         self.activity = self._load(DATA / "world" / "activity.json")
         self.checkins = self._load(DATA / "world" / "checkins.json")
+        self.sent = self._read_json(DATA / "world" / "sent.json", [])
+        conv = DATA / "world" / "conversation.jsonl"
+        self.conversation = [json.loads(line) for line in conv.read_text(encoding="utf-8").splitlines() if line.strip()] if conv.exists() else []
         cal_path = self.run_dir / "calendar.json"
         if not cal_path.exists():
             shutil.copy(DATA / "world" / "calendar.json", cal_path)
@@ -72,6 +97,7 @@ class World:
         self.seen_path = self.run_dir / "seen.json"
         self.outbox_path = self.run_dir / "outbox.json"
         self.shared_path = self.run_dir / "shared.json"
+        self.holds_path = self.run_dir / "holds.json"
 
     # ------------------------------------------------------------------ io
     @staticmethod
@@ -107,8 +133,12 @@ class World:
         return self._load(self.calendar_path)
 
     def events_on(self, date: str) -> list[dict[str, Any]]:
+        """Personal events come back as a bare busy block: every reader (planner, tools, the model) sees only the time."""
         cal = self.calendar()
-        out = [dict(e, calendar="primary") for e in cal["primary"] if e["date"] == date]
+        out = [dict(e, calendar="primary") if e.get("scope") != "personal" else
+               {"id": e["id"], "date": e["date"], "start": e["start"], "end": e["end"], "title": "개인 일정",
+                "fixed": True, "scope": "personal", "calendar": "primary"}
+               for e in cal["primary"] if e["date"] == date]
         out += [dict(e, calendar="day-plan") for e in cal["day-plan"] if e["date"] == date]
         return sorted(out, key=lambda e: e["start"])
 
@@ -122,7 +152,9 @@ class World:
         """
         with self._lock:
             cal = self.calendar()
-            keep = [b for b in blocks if b.get("cell") not in ("고정", "내 일정") and b.get("changed", True)]
+            personal = [e for e in cal["primary"] if e.get("scope") == "personal"]
+            keep = [b for b in blocks if b.get("cell") not in ("고정", "내 일정") and b.get("changed", True)
+                    and not any(p["date"] == (b.get("date") or date) and b["start"] < p["end"] and p["start"] < b["end"] for p in personal)]
             new = []
             for i, b in enumerate(keep):
                 d = b.get("date") or date
@@ -188,6 +220,44 @@ class World:
             self._write_json(self.shared_path, rows)
             return sid
 
+    def sent_mail(self) -> list[dict[str, Any]]:
+        """Mail the user sent: their sent box plus what the agent sent with approval, up to now."""
+        rows = self.sent + self._read_json(self.outbox_path, [])
+        return [m for m in rows if parse_ts(m["sent_at"]) <= self.now]
+
+    def dm_history(self, hours: int = 24) -> list[dict[str, Any]]:
+        """What the user said in the DM within the last `hours`."""
+        return [c for c in self.conversation if timedelta(0) <= self.now - parse_ts(c["ts"]) <= timedelta(hours=hours)]
+
+    def said_done(self, task: dict[str, Any]) -> dict[str, Any] | None:
+        """The user's latest DM line in 24 hours that names the task and says it is done."""
+        return next((c for c in reversed(self.dm_history(24)) if c.get("from") == "user" and DONE_RE.search(c["text"])
+                     and not NOT_DONE_RE.search(c["text"]) and shares(terms(task["title"]), c["text"])), None)
+
+    # ------------------------------------------------------------------ hold queue (re-delivered at the next boundary)
+    def add_hold(self, event: dict[str, Any], until: str, reason: str) -> None:
+        with self._lock:
+            rows = self._read_json(self.holds_path, [])
+            rows.append({"event": event, "until": until, "reason": reason, "released_at": None})
+            self._write_json(self.holds_path, rows)
+
+    def attach_holds(self, event: dict[str, Any]) -> dict[str, Any]:
+        """A boundary event (a fixed event ended, work started, sleep ended) carries the held events whose
+        wait is over, each released once. shortcut: released before the run, so a crash loses them; persist
+        the outcome per item if live mode ever needs it."""
+        if event["type"] not in BOUNDARY:
+            return event
+        with self._lock:
+            now = parse_ts(event["ts"])
+            rows = self._read_json(self.holds_path, [])
+            due = [r for r in rows if r["released_at"] is None and parse_ts(r["until"]) <= now]
+            for r in due:
+                r["released_at"] = event["ts"]
+            self._write_json(self.holds_path, rows)
+        if not due:
+            return event
+        return dict(event, payload=dict(event.get("payload", {}), held=[dict(r["event"], held_reason=r["reason"]) for r in due]))
+
     # ------------------------------------------------------------------ seen registry for duplicate filtering
     def seen(self) -> dict[str, str]:
         return self._read_json(self.seen_path, {})
@@ -238,6 +308,7 @@ class World:
         for p in self.outputs_dir.rglob("*"):
             if p.is_file():
                 ids.add("/outputs/" + str(p.relative_to(self.outputs_dir)))
+        ids |= {r["id"] for p in (self.outbox_path, self.shared_path) for r in self._read_json(p, [])}
         ids.add("state_map")
         ids.add("profile")
         return ids

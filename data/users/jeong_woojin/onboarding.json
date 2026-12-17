@@ -7,6 +7,8 @@
   "goal": "싫은 행정 일은 묶어서 치우고, 나머지는 스스로 결정한다",
   "answered_at": "2026-12-16",
   "replan_cap_per_day": 2,
+  "work_hours": {"start": "08:30", "end": "19:00"},
+  "daily_message_cap": 6,
   "timezone": "Asia/Seoul",
   "answers": {
     "1": 2,

@@ -7,6 +7,8 @@
   "goal": "학위논문 3장과 학회 일을 상태가 좋은 시간에 끝내고, 초안을 늦지 않게 공유한다",
   "answered_at": "2026-12-16",
   "replan_cap_per_day": 2,
+  "work_hours": {"start": "08:30", "end": "19:00"},
+  "daily_message_cap": 10,
   "timezone": "Asia/Seoul",
   "answers": {
     "1": 6,

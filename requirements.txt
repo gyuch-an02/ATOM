@@ -12,3 +12,4 @@ google-auth==2.63.7
 google-auth-oauthlib==1.6.0
 requests==2.34.2
 pytest
+langchain-google-genai==4.6.0

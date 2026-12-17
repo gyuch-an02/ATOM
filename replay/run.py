@@ -91,6 +91,7 @@ def main() -> None:
             threads[ev["id"]] = thread
             msg = reply_message(ev)
         else:
+            ev = world.attach_holds(ev)  # a boundary event brings back what was held until now
             thread = f"{args.user}-{ev['id']}"
             threads[ev["id"]] = thread
             msg = event_message(ev)

@@ -117,7 +117,7 @@ def test_reject_with_reason_is_remembered_and_nothing_is_sent(tmp_path):
 def test_slack_run_matches_expected_decisions(tmp_path, user):
     """The whole scenario through the Slack surface gives the same decisions as the replay labels."""
     bridge, _, surface = make(tmp_path, user)
-    play(surface, "e13")
+    play(surface, "e14")
     final = bridge.world.final_log()
     labels = [json.loads(l) for l in open(ROOT / "data" / "expected" / f"{user}_labels.jsonl", encoding="utf-8") if l.strip()]
     for lab in labels:

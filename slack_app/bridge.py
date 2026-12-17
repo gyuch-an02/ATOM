@@ -94,6 +94,7 @@ class Bridge:
     def handle_event(self, ev: dict[str, Any]) -> Result:
         """Run one event (not user.decision or user.reply) through the agent."""
         with self._lock:
+            ev = self.world.attach_holds(ev)
             self.events[ev["id"]] = self._last_run[ev["id"]] = ev
             self.world.set_event(ev)
             res = self.agent.invoke({"messages": [event_message(ev)]}, self._cfg(ev["id"]))

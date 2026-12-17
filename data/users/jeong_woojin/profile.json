@@ -52,5 +52,10 @@
     "kind": "persona",
     "answers": "onboarding.json",
     "answered_at": "2026-12-16"
-  }
+  },
+  "work_hours": {
+    "start": "08:30",
+    "end": "19:00"
+  },
+  "daily_message_cap": 6
 }

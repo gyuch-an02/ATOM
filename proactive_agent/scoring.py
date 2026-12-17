@@ -52,7 +52,8 @@ def plan_day(world: World, date: str) -> dict[str, Any]:
     fixed = [e for e in events if e["calendar"] == "primary" and e.get("fixed")]
     user_task_events = {e.get("task_id"): e for e in events if e["calendar"] == "primary" and e.get("task_id")}
     now = world.now
-    open_tasks = [t for t in world.visible_tasks() if t["status"] == "open" and parse_ts(t["due"]) >= now]
+    open_tasks = [t for t in world.visible_tasks() if t["status"] == "open" and parse_ts(t["due"]) >= now
+                  and not world.said_done(t)]  # the user said in the DM it is done
     for t in open_tasks:
         t["_eis"] = eisenhower(t, now)
     # importance first, then urgency
