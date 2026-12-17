@@ -7,4 +7,5 @@ langgraph-checkpoint==4.4.0
 langgraph-cli[inmem]==0.5.2
 langgraph-sdk==0.4.17
 langsmith==0.17.0
+slack_bolt==1.31.2
 pytest

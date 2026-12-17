@@ -40,6 +40,7 @@ DecisionAuditMiddleware (after_agent)
 | 결정 기록과 근거 검사 | `DecisionAuditMiddleware.after_agent` + `record_decision` 도구 |
 | 결정론적 점수 | `proactive_agent/scoring.py`: 집중·피로 4칸, 아이젠하워, 하루 배치, 착수 정체 위험(로지스틱), 마무리 정체 |
 | 채팅 화면 | `langgraph dev` + Agent Chat UI (한국어 패치, `ui/`) |
+| Slack DM | `slack_app/`: 같은 에이전트를 Slack에 연결. 승인 요청은 버튼, 질문의 답은 스레드 |
 
 ## 캘린더 (mock)
 
@@ -123,6 +124,14 @@ python -m replay.seed_server --url http://127.0.0.1:2024 --until e07 --leave-pen
 
 `--leave-pending` 을 주면 승인 요청이 열린 채로 남아 Agent Chat UI에서 직접 승인·거절할 수 있습니다. 화면 준비는 `ui/README.md` 를 보세요.
 
+### Slack DM으로 쓰기
+
+```bash
+python -m slack_app.run --user seo_jiwon
+```
+
+ATOM이 Slack DM으로 먼저 말을 걸고, 캘린더 쓰기·메일·공유는 DM의 승인 / 거절 버튼으로 통제합니다. 이벤트는 재생과 같은 시나리오 파일에서 오고 캘린더는 mock입니다. 앱 설정과 실행은 `slack_app/README.md` 를 보세요. 심사용 재현에는 Slack이 필요 없습니다.
+
 ### 테스트
 
 ```bash
@@ -160,6 +169,7 @@ proactive_agent/
   onboarding_graph.py  채팅 온보딩(langgraph dev의 onboarding 어시스턴트)
   world.py         mock 세계(캘린더·할 일·메일·편집 기록·상태 체크)와 결정 로그
   testing/         테스트 대역 모델
+slack_app/         Slack DM 화면 (Socket Mode, 승인·거절 버튼)
 replay/            재생 CLI, langgraph dev 서버에 이벤트 넣기
 eval/              기대 결정과 비교
 data/              세계, 사용자 두 명, 시나리오, 기대 결정

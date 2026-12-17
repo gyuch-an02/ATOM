@@ -5,7 +5,7 @@ description = "A proactive scheduling and task-start agent built on LangChain De
 requires-python = ">=3.11"
 
 [tool.setuptools.packages.find]
-include = ["proactive_agent*"]
+include = ["proactive_agent*", "slack_app*", "replay*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

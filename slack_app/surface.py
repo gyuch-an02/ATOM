@@ -1,0 +1,104 @@
+"""Shows the bridge's output in one Slack DM and routes button presses and replies back.
+
+`client` is anything with Slack's Web API methods used here (chat_postMessage, chat_update,
+views_open), so the tests drive this class with a fake.
+
+Each event that has something to show becomes one top-level DM message. Follow-ups for the same
+event (the result after an approval, the answer to a reply) go into that message's thread, and
+the user answers a question by replying in that thread. Silent and hold decisions post nothing.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from .bridge import Approval, Bridge, Result, Say
+from .render import approval_blocks, approval_fallback, reject_modal, resolved_blocks
+
+log = logging.getLogger("atom.slack")
+
+KIND = {"day.start": "하루 시작", "day.end": "하루 마무리", "block.upcoming": "블록 직전", "activity.stall": "착수 정체 감지",
+        "message.received": "메일 도착", "state.checkin": "상태 체크", "deadline.changed": "마감 변경",
+        "task.polishing": "마무리 단계", "reminder.due": "알림 시각", "calendar.synced": "캘린더 재수집"}
+
+
+class Surface:
+    def __init__(self, bridge: Bridge, client: Any, channel: str):
+        self.bridge, self.client, self.channel = bridge, client, channel
+        self.root_ts: dict[str, str] = {}      # event id -> ts of its top-level message
+        self.event_of_ts: dict[str, str] = {}  # ts of a top-level message -> event id
+        self.cards: dict[str, tuple[str, list[dict[str, Any]]]] = {}  # event id -> (ts, blocks) of the open approval card
+
+    # ------------------------------------------------------------------ out
+    def _post(self, event_id: str, text: str, blocks: list[dict[str, Any]] | None = None) -> str:
+        root = self.root_ts.get(event_id)
+        kwargs: dict[str, Any] = {"channel": self.channel, "text": text}
+        if blocks:
+            kwargs["blocks"] = blocks
+        if root:
+            kwargs["thread_ts"] = root
+        ts = self.client.chat_postMessage(**kwargs)["ts"]
+        if not root:
+            self.root_ts[event_id] = ts
+            self.event_of_ts[ts] = event_id
+        return ts
+
+    def show(self, r: Result | None) -> None:
+        if r is None:
+            return
+        log.info("%s decision=%s approval=%s %s%s", r.event_id, r.decision, r.approval,
+                 f"gate={r.gate} " if r.gate else "", r.reason)
+        for o in r.out:
+            if isinstance(o, Approval):
+                blocks = self._header(o.event_id) + approval_blocks(o)
+                ts = self._post(o.event_id, approval_fallback(o), blocks)
+                self.cards[o.event_id] = (ts, blocks)
+            elif isinstance(o, Say):
+                tail = "\n_이 메시지의 스레드에 답해 주세요._" if o.decision == "ask" else ""
+                first = o.event_id not in self.root_ts
+                text = o.text + tail
+                blocks = (self._header(o.event_id) + [{"type": "section", "text": {"type": "mrkdwn", "text": text[:2900]}}]) if first else None
+                self._post(o.event_id, text, blocks)
+
+    def _header(self, event_id: str) -> list[dict[str, Any]]:
+        ev = self.bridge.events.get(event_id)
+        if not ev or event_id in self.root_ts:
+            return []
+        label = KIND.get(ev["type"], ev["type"])
+        return [{"type": "context", "elements": [{"type": "mrkdwn", "text": f"{ev['ts'].replace('T', ' ')} · {label}"}]}]
+
+    # ------------------------------------------------------------------ in
+    def on_event(self, ev: dict[str, Any]) -> Result:
+        r = self.bridge.handle_event(ev)
+        self.show(r)
+        return r
+
+    def on_approve(self, event_id: str) -> None:
+        self._decide(event_id, "approve", "", "✅ 승인함, 실행했습니다")
+
+    def on_reject_click(self, event_id: str, trigger_id: str, channel: str, ts: str) -> None:
+        self.client.views_open(trigger_id=trigger_id, view=reject_modal(event_id, channel, ts))
+
+    def on_reject(self, event_id: str, reason: str) -> None:
+        self._decide(event_id, "reject", reason, f"🚫 거절함{': ' + reason if reason else ''}")
+
+    def _decide(self, event_id: str, decision: str, message: str, outcome: str) -> None:
+        r = self.bridge.decide(event_id, decision, message)
+        card = self.cards.pop(event_id, None)
+        if r is None:
+            log.info("%s: nothing waiting for a decision", event_id)
+            return
+        if card:
+            ts, blocks = card
+            self.client.chat_update(channel=self.channel, ts=ts, text=outcome, blocks=resolved_blocks(blocks, outcome))
+        self.show(r)
+
+    def on_thread_reply(self, thread_ts: str, text: str) -> bool:
+        """A user message in the thread of an event. True if it answered an open question."""
+        event_id = self.event_of_ts.get(thread_ts)
+        if not event_id:
+            return False
+        r = self.bridge.reply(event_id, text)
+        self.show(r)
+        return r is not None

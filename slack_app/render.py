@@ -1,0 +1,74 @@
+"""Slack Block Kit for what the agent wants to show. Plain dicts, no Slack SDK needed."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .bridge import Approval
+
+LABEL = {"write_calendar": "하루 배치 캘린더에 쓰기", "send_email": "메일 보내기", "share_file": "파일 공유하기"}
+
+
+def _section(text: str) -> dict[str, Any]:
+    return {"type": "section", "text": {"type": "mrkdwn", "text": text[:2900]}}
+
+
+def _action_text(a: dict[str, Any]) -> str:
+    name, args = a["name"], a.get("args", {})
+    if name == "write_calendar":
+        lines = [f"*{LABEL[name]}* ({args.get('date', '')})"]
+        for b in args.get("blocks", []):
+            day = f" [{b['date']}]" if b.get("date") and b["date"] != args.get("date") else ""
+            if b.get("cell") in ("고정", "내 일정"):
+                mark = "  _내 캘린더 일정, 그대로 둠_"
+            elif b.get("changed", True):
+                mark = "  *바뀜*"
+            else:
+                mark = ""
+            cell = f" · {b['cell']}" if b.get("cell") else ""
+            lines.append(f"`{b['start']}–{b['end']}`{day} {b['title']}{cell}{mark}")
+        return "\n".join(lines)
+    if name == "send_email":
+        body = "\n".join("> " + ln for ln in str(args.get("body", "")).splitlines())
+        return f"*{LABEL[name]}*\n받는 사람: {args.get('to', '')}\n제목: {args.get('subject', '')}\n{body}"
+    if name == "share_file":
+        return f"*{LABEL[name]}*\n파일: `{args.get('path', '')}`\n받는 사람: {args.get('to', '')}\n> {args.get('message', '')}"
+    return f"*{name}*\n```{args}```"
+
+
+def approval_blocks(a: Approval) -> list[dict[str, Any]]:
+    blocks = [_section(_action_text(x)) for x in a.actions]
+    note = a.actions[0].get("description") if a.actions else ""
+    if note:
+        blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": note}]})
+    blocks.append({"type": "actions", "block_id": f"approval:{a.event_id}", "elements": [
+        {"type": "button", "action_id": "atom_approve", "style": "primary", "value": a.event_id,
+         "text": {"type": "plain_text", "text": "승인"}},
+        {"type": "button", "action_id": "atom_reject", "style": "danger", "value": a.event_id,
+         "text": {"type": "plain_text", "text": "거절"}},
+    ]})
+    return blocks
+
+
+def approval_fallback(a: Approval) -> str:
+    return "승인 요청: " + ", ".join(LABEL.get(x["name"], x["name"]) for x in a.actions)
+
+
+def resolved_blocks(a_blocks: list[dict[str, Any]], outcome: str) -> list[dict[str, Any]]:
+    """The same card with the buttons replaced by the outcome line."""
+    kept = [b for b in a_blocks if b.get("type") != "actions"]
+    return kept + [{"type": "context", "elements": [{"type": "mrkdwn", "text": outcome}]}]
+
+
+def reject_modal(event_id: str, channel: str, ts: str) -> dict[str, Any]:
+    return {
+        "type": "modal", "callback_id": "atom_reject_reason", "private_metadata": f"{event_id}|{channel}|{ts}",
+        "title": {"type": "plain_text", "text": "거절"},
+        "submit": {"type": "plain_text", "text": "거절하기"},
+        "close": {"type": "plain_text", "text": "취소"},
+        "blocks": [{
+            "type": "input", "block_id": "reason", "optional": True,
+            "label": {"type": "plain_text", "text": "이유 (적어 주시면 다음부터 반영합니다)"},
+            "element": {"type": "plain_text_input", "action_id": "text", "multiline": True},
+        }],
+    }
