@@ -1,0 +1,10 @@
+{
+  "dependencies": [
+    "."
+  ],
+  "graphs": {
+    "agent": "./proactive_agent/server.py:graph",
+    "onboarding": "./proactive_agent/onboarding_graph.py:graph"
+  },
+  "env": ".env"
+}

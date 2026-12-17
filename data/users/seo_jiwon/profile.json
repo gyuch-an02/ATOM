@@ -1,0 +1,55 @@
+{
+  "user_id": "seo_jiwon",
+  "name": "서지원",
+  "role": "박사과정 3년차",
+  "goal": "학위논문 3장과 학회 일을 상태가 좋은 시간에 끝내고, 초안을 늦지 않게 공유한다",
+  "dims": {
+    "initiation_hesitation": 79,
+    "procrastination": 63,
+    "self_efficacy": 50,
+    "impulsivity": 29,
+    "perfectionism_concern": 72,
+    "workload": 55,
+    "reactance": 46
+  },
+  "high_standards": 83,
+  "intervention_pref": {
+    "deadline_not_started": "suggest_and_wait",
+    "stall": "suggest_and_wait",
+    "missed_plan": "prepare_silently",
+    "overload": "suggest_and_wait"
+  },
+  "style": {
+    "voice": "warm",
+    "tone": "다정하게, 이유를 붙인 제안형",
+    "length": "보통",
+    "avoid": [
+      "진척도 숫자 들이밀기",
+      "남과 비교"
+    ]
+  },
+  "sleep": {
+    "start": "23:00",
+    "end": "07:30"
+  },
+  "chronotype": {
+    "msf": "04:45",
+    "msf_sc": "04:45",
+    "sleep_workday_h": 8.5,
+    "sleep_freeday_h": 8.5,
+    "workdays": 5,
+    "reliability": "보통",
+    "peak_prior": {
+      "start": "10:00",
+      "end": "12:00",
+      "source": "38번 응답"
+    }
+  },
+  "replan_cap_per_day": 2,
+  "timezone": "Asia/Seoul",
+  "source": {
+    "kind": "persona",
+    "answers": "onboarding.json",
+    "answered_at": "2026-12-16"
+  }
+}

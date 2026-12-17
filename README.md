@@ -1,112 +1,176 @@
-# CogShield · Personal Cognitive Orchestrator
+# 선제형 일정·착수 에이전트
 
-> **"더 많은 일을 밀어 넣는 AI가 아니라, 당신의 뇌가 감당할 수 있는 흐름을 지켜주는 AI."**
+사용자가 먼저 말하지 않아도 캘린더·할 일·메일·편집 기록·상태 체크 이벤트를 보고, 말할지(act), 말하지 않을지(silent), 미룰지(hold), 한 가지만 물을지(ask)를 스스로 정하는 에이전트입니다. LangChain Deep Agents(`create_deep_agent`) 위에 만들었고, 캘린더는 mock입니다. 사용자의 실제 캘린더에는 아무것도 쓰지 않습니다.
 
-CogShield는 **지켜준다(침묵·Breakpoint 보류·Reactance 후퇴) · 맞춰간다(Self-Wiki·Adaptive Persona·Planning Fallacy 시간 보정) · 덜어준다(중단 복귀 메모·첫 5분·마감 대안·저부하 DM)** 3대 원칙을 바탕으로 설계된 2026 LangChain Personal Agent Hackathon 출품작이다. 문헌 근거와 설계 철학은 [`docs/RESEARCH_FOUNDATION.md`](docs/RESEARCH_FOUNDATION.md)에 정리했다.
+LangChain Personal Agent Hackathon 2026 제출용 저장소입니다.
 
-## 저장소 구조
+## 한 이벤트가 지나가는 길
 
-```text
-CogShield/
-├── README.md                    # 프로젝트 안내 및 실행 가이드
-├── CONTEXT.md                   # 해커톤 취지·심사 기준·구현 매핑
-├── requirements.txt             # Python 의존성
-├── deploy.sh                    # heart3 환경 준비 및 systemd 유닛 생성
-├── cogshield/                   # 핵심 런타임 패키지
-│   ├── engine.py                # 일정 제약 솔버 (전수 탐색 / 빔 서치)
-│   ├── workflow.py              # 상태 머신, 승인·취소, SQLite 감사 로그
-│   ├── transport.py             # Slack Socket Mode & Modal 핸들러
-│   ├── gcal.py                  # Google Calendar 조회·유형 분류·안전 쓰기
-│   ├── personal.py              # 개인 상태·명령·시간 오차 보정·저부하 렌더링
-│   ├── wiki.py                  # 3계층 Markdown Self-Wiki & KAIROS Dream
-│   ├── onboard.py               # 응답 유형 맞춤 Modal UI & 성향 5축
-│   ├── care.py                  # 심리 케어, Breakpoint 보류 큐, 마감 대안
-│   ├── natural.py               # 한국어 자연어 DM 의도 분류기
-│   └── reasoning.py             # Deep Agents 격리 가상 파일시스템 추론기
-├── scripts/                     # 실행·검증·배포 스크립트
-│   ├── activate.py              # heart3 최초 대화형 설정 및 검증
-│   ├── evidence.py              # 실제 Deep Agents 12단계 실행 기록 (+ LangSmith)
-│   ├── eval_bench.py            # 24개 개입 평가·7축 개인화 A/B·4대 Ablation
-│   └── film.py                  # 오프라인 자막 시연 영상 렌더러
-├── tests/                       # 단위 테스트 (8개 스위트, 57건)
-├── docs/                        # 설계 문서 (PRD_v2.md, RESEARCH_FOUNDATION.md)
-└── examples/                    # 재현 가능한 산출물 (execution.json, eval_report.json, replay.json)
+```
+이벤트 1건 (data/scenarios/two_days.jsonl의 한 줄)
+  │  숨은 메시지로 들어감: id = do-not-render-<이벤트 id>, 내용 = "[event] {json}"
+  ▼
+EventGateMiddleware (before_model, 첫 모델 호출 전에만)
+  │  규칙으로 끝낼 수 있으면 LLM을 부르지 않고 끝냄
+  │   - 재수집인데 수집 시각만 바뀜, 72시간 안에 본 같은 내용 → silent
+  │   - 원본을 다시 읽으니 이미 끝난 과제 → silent
+  │   - 수면 보호 시간, 하루 재계획 한도 → hold
+  ▼
+Deep Agent (create_deep_agent)
+  │  읽기 도구 → 계산 도구(배치, 정체 위험, 상태 맞춤, 우선순위) → 판단
+  │  /memories/ 의 선호·용어·프로젝트 기억을 읽고, 결과물은 /outputs/ 에 씀
+  ▼
+HumanInTheLoopMiddleware (interrupt_on)
+  │  write_calendar, send_email, share_file 은 승인해야 실행
+  │  거절되면 이유를 /memories/preferences.md 에 '후보'로 적음
+  ▼
+DecisionAuditMiddleware (after_agent)
+     결정, 승인 결과, 쓴 도구, 근거 id가 실제로 있는지를 decision_log.jsonl 에 한 줄로 남김
 ```
 
-## 1. 인증 없이 재현하기
+## Deep Agents의 어느 기능으로 무엇을 만들었나
 
-Python 3.11 이상에서 다음을 실행한다.
+| 필요한 것 | 구현 |
+|---|---|
+| 판단하는 에이전트 | `create_deep_agent(model, tools, system_prompt, middleware, interrupt_on, backend, memory)` (`proactive_agent/graph.py`) |
+| LLM 전에 규칙으로 거르기 | 커스텀 미들웨어 `EventGateMiddleware.before_model`, `@hook_config(can_jump_to=["end"])` |
+| 밖으로 나가는 행동의 승인 | `interrupt_on` → HumanInTheLoopMiddleware. 승인·거절·고쳐서 승인 |
+| 사용자 기억 | `CompositeBackend`: `/memories/`, `/outputs/` 는 디스크(`FilesystemBackend`), 나머지는 실행 상태(`StateBackend`). `memory=[index.md, preferences.md]` 로 매 실행에 기억을 불러옴 |
+| 하루 끝 기억 정리 | `consolidate_memory` 도구: 그날 에피소드 파일을 쓰고, 사용자가 직접 말한 거절 이유를 '후보'에서 '확정'으로 올림 |
+| 결정 기록과 근거 검사 | `DecisionAuditMiddleware.after_agent` + `record_decision` 도구 |
+| 결정론적 점수 | `proactive_agent/scoring.py`: 집중·피로 4칸, 아이젠하워, 하루 배치, 착수 정체 위험(로지스틱), 마무리 정체 |
+| 채팅 화면 | `langgraph dev` + Agent Chat UI (한국어 패치, `ui/`) |
+
+## 캘린더 (mock)
+
+`data/world/calendar.json` 에 캘린더가 둘 있습니다.
+
+- `primary`: 사용자 자신의 일정입니다. 에이전트는 읽기만 합니다.
+- `day-plan`: 에이전트 전용 '하루 배치' 캘린더입니다. 에이전트는 승인을 받은 뒤 여기에만 씁니다. 각 칸에는 `private.agent`, `plan_id`, `block_id`, `cell` 표시가 붙어 있어 에이전트가 자기 칸만 찾아 고칩니다. 사용자 일정과 똑같은 칸이나 고정 일정은 다시 쓰지 않습니다(같은 일정이 두 번 보이지 않게).
+
+실행할 때마다 원본을 `outputs/<사용자>/calendar.json` 으로 복사해서 쓰므로 `data/` 는 바뀌지 않습니다. 같은 모양으로 Google Calendar 구현을 붙이는 것(보조 캘린더 하나 + `extendedProperties.private`)은 다음 단계로 남겨 두었습니다.
+
+## 무엇이 실제이고 무엇이 대역인가
+
+- 실제로 동작하는 것: 이벤트 한 건이 들어오면 규칙 관문 → Deep Agent(도구 호출) → 승인 대기(interrupt) → 기억 쓰기 → 결정 기록까지 이어지는 흐름. `langgraph dev` 서버와 Agent Chat UI에서 승인·거절도 실제로 눌러 볼 수 있습니다. 온보딩 문항과 채점, 점수 계산도 코드로 돕니다.
+- 대역인 것: 이벤트를 만들어 내는 수집기는 없습니다. 이벤트는 `data/scenarios/two_days.jsonl`에 적힌 이틀치 시나리오이고, 캘린더·메일·편집 기록도 `data/world/`의 mock 파일입니다. 지금까지의 실행 결과는 대역 모델(`scripted`)로 만든 것이고, 실제 LLM으로는 아직 돌리지 않았습니다.
+- 편집 신호: 착수 정체 위험은 블록에 연결된 초안 파일 하나에서 블록 시작 뒤 바뀐 글자 수만 씁니다. 창 전환, 키 입력, 화면, 다른 앱은 보지 않습니다. 실제로 붙일 때도 그 파일의 크기·수정 시각만 읽는 방식을 전제로 합니다.
+
+## 설치
+
+Python 3.11 이상.
 
 ```bash
-python -m unittest -v
-python -X utf8 -m cogshield.workflow
-python -X utf8 scripts/eval_bench.py
+pip install -r requirements.txt
+cp .env.example .env      # 모델과 API 키를 채움
 ```
 
-`examples/replay.json`은 합성 자료를 이용한 오프라인 규칙 실행 결과다. Self-Wiki + Adaptive Persona + Breakpoint 보류 + 시간 오차 보정 + 마감 대안까지 포함한 실제 Deep Agents 12단계 검증 기록은 `examples/execution.json`에 있으며, `python -X utf8 scripts/evidence.py`로 재현할 수 있다(`private/langsmith.key`가 있으면 LangSmith 원격 Trace도 함께 기록한다).
-영상 재생성은 Pillow, ffmpeg, 한글 폰트가 필요하다. `FONT_REG`, `FONT_BOLD`, `FFMPEG`를 지정하고 `python scripts/film.py`를 실행한다.
+모델은 `PROACTIVE_MODEL` 또는 `--model` 로 고릅니다. `init_chat_model` 이 아는 문자열이면 됩니다. 기본값은 `anthropic:claude-sonnet-5-5` 입니다.
 
-## 2. Deep Agents · Self-Wiki · KAIROS Dream
+## 실행
+
+### 시나리오 재생 (심사용, 버튼 없이 재현)
 
 ```bash
-python -m pip install -r requirements.txt
-python -X utf8 -m cogshield.workflow --deep
-python -X utf8 scripts/evidence.py
-python -m cogshield.transport --deep
+python -m replay.run --user seo_jiwon
+python -m replay.run --user jeong_woojin
+python -m eval.run_eval          # eval/report.md 를 씀
 ```
 
-- **Self-Wiki 3계층 구조 (`cogshield/wiki.py`)**:
-  - **L1 인덱스 (`/wiki/INDEX.md`)**: 선호 시각, 온보딩 여부, 개인 메모 수, 미완료/지연(3일 이상) 업무 수, 학습된 가설 수, 마지막 정리일, 일일 로그 수를 요약한 라이브 포인터.
-  - **L2 정제 기억 (`/wiki/profile.md`, `/wiki/tasks.md`, `/wiki/patterns.md`)**: 명시적 선호·성향·개인 메모, 실제 업무명·마감(`HH:MM`)·중단 지점(`paused at:`), 그리고 2일 이상 반복 근거 기반 가설(`log/YYYY-MM-DD.md` 인용 + 명시적 설정과의 충돌 해소 표기).
-  - **L3 일일 로그 (`private/<uid-hash>/wiki/log/YYYY-MM-DD.md`)**: Append-only 원시 이벤트·거절 사유·실제 소요 기록(14일 보존 후 자동 정리, 모델에 직접 노출하지 않음).
-- **Deep Agents 추론 (`cogshield/reasoning.py`)**:
-  - 요청별 격리된 가상 파일시스템(`/wiki/*.md`)과 `read_context`, `simulate(priority, recovery)` 도구를 제공한다.
-  - 에이전트는 반드시 `/wiki/INDEX.md` → `/wiki/tasks.md`·`/wiki/patterns.md`(온보딩/개인 메모 존재 시 `/wiki/profile.md` 포함)를 `read_file`로 읽고 `read_context`와 `simulate`를 호출해 대안을 검증하며, 시간 겹침·마감·불필요 미배정 여부는 코드 가드레일이 최종 검증한다.
-- **지켜준다 · Breakpoint 보류 & Reactance 자동 후퇴 (`cogshield/care.py`, `cogshield/transport.py`)**:
-  - 집중 블록·회의 도중 중요 일정 충돌이 생기면 즉시 깨지 않고 `DEFER` 보류 큐에 담아 두었다가 **블록/회의가 끝나는 자연 경계(Breakpoint)에 딱 1번 전달**한다.
-  - 최근 14일간 서로 다른 2일 이상 거절이 누적되면 **Reactance Backoff**가 자동 작동해 하루 알림 상한을 1회로 낮추고 선택적 알림을 멈춘다.
-- **맞춰간다 · 선택형 온보딩 + Adaptive Persona + Planning Fallacy 보정 (`cogshield/onboard.py`, `cogshield/personal.py`)**:
-  - `/cogshield onboard`에서 항목별 맞춤 Slack Modal(`timepicker`, `radio_buttons`, `static_select`, `plain_text_input`)로 가볍게 출발하거나 건너뛸 수 있다.
-  - 실제 승인·완료·고집중 시간대가 2일 이상 특정 구간에 몰리면 자동 적응(또는 기존 설정과 2시간 이상 차이 시 `[관찰 리듬 적용]` 버튼 제안)하며, 완료 시 실제 소요 시간(`done 1 75` 또는 자연어)이 2회 이상 쌓이면 유형별 개인 시간 보정 계수(`1.0x~1.5x`)를 학습한다.
-- **덜어준다 · 심리 케어 & 저부하 UX (`cogshield/care.py`, `cogshield/personal.py`)**:
-  - 중단 복귀 메모(`pause`), 마감 부족 시 연기 트레이드오프·분할 초안·조율 메시지 초안, 차분한 3~5줄 DM, 그리고 `why` 투명 근거 조회를 제공한다.
-- **모델 설정**: `COG_MODEL`은 `anthropic:claude-sonnet-5-5`, `google_genai:gemini-3.5-flash-lite`, `openai:모델명` 중 하나를 사용한다.
+승인과 거절도 시나리오 안의 이벤트(`user.decision`)라서 누가 눌러도 같은 결과가 나옵니다. 사용자의 답(`user.reply`)은 그 질문을 던진 스레드로 들어가고, 열린 질문이 없으면 건너뜁니다(skip). 결과는 `outputs/<사용자>/` 에 남습니다.
 
-## 3. Slack DM (자연어 + 명령어)
+| 파일 | 내용 |
+|---|---|
+| `decision_log.jsonl` | 이벤트마다 결정, 승인 결과, 이유, 근거 id, 근거 유효 여부, 쓴 도구, 사용자에게 보낸 말, 모델 |
+| `calendar.json` | 재생이 끝난 뒤의 두 캘린더 |
+| `memories/` | 거절 이력이 붙은 preferences.md, 하루 에피소드 |
+| `outputs/<날짜>/` | 묶음 칸 계획(plan.md), 블록 뼈대와 도입 문단 후보(drafts/) |
+| `outbox.json`, `shared.json` | 승인된 메일과 공유(mock). 거절된 것은 여기 없음 |
 
-Socket Mode 앱과 워크스페이스는 `cogshield/transport.py`의 `APP`, `TEAM`으로 제한한다. `SLACK_BOT_TOKEN`과 `connections:write` 범위의 `SLACK_APP_TOKEN`을 사용한다.
+### 온보딩 (성향 문항)
 
-- **자연어 DM (`cogshield/natural.py`, `--deep` 모드)**: 연결된 사용자의 Slack 1:1 DM에서 자연어로 업무 추가/완료(실제 소요 포함), 중단 메모, 집중·피로 보고, 거절 이유, 성향 설정, 개인 메모 추가(`기억해 줘`), 이유 조회(`방금 왜 이렇게 짰어?`), 기억 조회, 위키 정리, 계획 요청을 처리한다.
-- **직접 명령어 (DM 또는 `/cogshield ...`)**:
-  - 개인 계획: `onboard`, `pause 번호 메모`, `why`, `task 60 16:00 high 논문 수정`, `tasks`, `done 1 [실제분]`, `calendar`, `check 2 4`, `prefer 09:30 guided`, `note 내용`, `notes`, `note clear`, `wiki` / `memory`, `dream`, `nudge on|off`, `quiet`, `status`, `bookings`, `reset`, `forget confirm`
-  - 합성 시연: `plan`, `focus`, `demo`, `delay`, `tight`, `solo`, `late`
-
-## 4. heart3 설치 및 운영
-
-heart3에서는 사용자 서비스의 `EnvironmentFile`이 프로젝트의 `.env`를 가리키므로 `scripts/activate.py`도 같은 파일을 사용한다. 권한은 600으로 유지하고 Git에 추가하지 않는다.
+ATOM은 처음 만나는 사용자에게 PRD 9.3–9.4의 문항을 하나씩 묻고, 답으로 프로필을 만듭니다. 판단 에이전트는 이 프로필을 읽고 움직입니다. 모델이나 API 키는 필요 없습니다.
 
 ```bash
-bash deploy.sh && .venv/bin/python scripts/activate.py
-# 서비스 관리
-systemctl --user daemon-reload
-systemctl --user restart cogshield
-systemctl --user status cogshield
+python -m proactive_agent.onboarding ask --user me            # 터미널에서 답하기
+python -m proactive_agent.onboarding score                    # 두 페르소나의 답으로 프로필을 다시 만들기
+python -m proactive_agent.onboarding show --user seo_jiwon    # 점수와, 그 점수로 달라지는 행동
 ```
 
-## 5. 구현 경계 및 검증
+채팅으로는 `langgraph dev` 가 띄우는 `onboarding` 어시스턴트를 엽니다(Agent Chat UI에서 `NEXT_PUBLIC_ASSISTANT_ID=onboarding`). 저장 위치는 `configurable.user_id`, 없으면 `PROACTIVE_ONBOARD_USER`, 없으면 `me` 입니다. 예시 페르소나는 덮어쓰지 않습니다. 끝나면 `PROACTIVE_USER=<그 사용자>` 로 판단 에이전트를 띄웁니다.
 
-- **스케줄러 (`cogshield/engine.py`)**: 3개 이하 합성 시연은 전수 탐색, 4개 이상 개인 업무는 빔 서치(Beam Search)로 마감·시간 겹침 0건을 보장한다.
-- **Google Calendar (`cogshield/gcal.py`)**: 기본은 FreeBusy 읽기 전용이며, `COG_CALENDAR_WRITE=1` 설정 시 일정 유형을 로컬 분류하고 버튼 승인 후 비공개 블록 등록 및 `etag`(`If-Match`) 기반 안전 삭제를 지원한다. 일정 제목·참석자 원문은 외부 모델로 전달하지 않는다.
-- **검증**: 단위 테스트(`tests/`, 57건), 24개 사전 라벨 개입 평가·7축 개인화 A/B·4대 Ablation Study(`python -X utf8 scripts/eval_bench.py` → `examples/eval_report.json`), 실제 LLM 12단계 엔드투엔드 기록(`python -X utf8 scripts/evidence.py` → `examples/execution.json`).
+| 묻는 것 | 문항 | 프로필에 들어가는 곳 |
+|---|---|---|
+| 이름, 하는 일, 목표 | 자유 응답 3개 | `name`, `role`, `goal` |
+| 착수 망설임, 지연 경향, 자기효능감, 충동성·주의 분산, 완벽주의 염려, 업무 부담, 개입 반발 | 1–28번(19번 제외), 7점 척도, 업무 부담은 5점 빈도 척도. 역채점 3·8·10·14·24·28번 | `dims` (0–100) |
+| 높은 기준 추구 | 19번, 완벽주의 염려와 따로 둠 | `high_standards` |
+| 네 상황에서 바라는 개입 | 29–32번 | `intervention_pref` |
+| 말투 | 33번 | `style` (고반발이면 '선택권을 돌려주는 말투'와 피할 것 추가) |
+| 수면과 크로노타입 | 34–37번, 38번은 선택 | `sleep`, `chronotype` (MCTQ 수면 중간점, 맑은 시간 사전값) |
 
-[Philosophy & Research](docs/RESEARCH_FOUNDATION.md) · [Context](CONTEXT.md) · [PRD](docs/PRD_v2.md) · [Deep Agents](https://docs.langchain.com/oss/python/deepagents/overview) · [Slack Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/)
+점수는 역채점한 뒤 문항 평균을 최대 가능 점수 대비 백분율((평균 − 최저) ÷ (최고 − 최저) × 100)로 바꾸고 반올림합니다. 새 사용자에게는 크로노타입으로 만든 상태 지도 사전값(`state_map.json`, `source: prior`)과 기억 파일도 만들어 줍니다.
 
-## 6. Google Calendar 연결
+프로필이 바꾸는 행동은 코드에 있는 것만입니다. 착수 망설임은 정체 위험 계산에, 30번 답(문서를 연 채 멈춤)은 정체 때의 결정(ask, prepare, silent)에, 완벽주의 염려는 마무리 단계의 공유 제안에, 34번 답은 수면 보호 시간에 들어갑니다. 나머지 점수와 29·31·32번 답, 말투는 시스템 프롬프트로 모델에게 전달됩니다.
 
-1. Google Cloud 프로젝트에서 Calendar API를 활성화하고 서비스 계정을 만든 뒤 테스트 캘린더에 공유 권한을 부여한다.
-2. 저장소에서 `mkdir -p -m 700 private` 실행 후 서비스 계정 키를 `private/google.json`에 보관하고 `private/calendar.json`에 Slack 멤버 ID와 캘린더 ID를 지정한다.
-3. `chmod 600 private/google.json private/calendar.json`으로 제한하고 systemd 설정에 `Environment=COG_ALLOWED_CALENDAR=example@gmail.com`을 지정한다(쓰기 버튼 활성화 시 `COG_CALENDAR_WRITE=1` 추가).
+두 페르소나의 답은 `data/users/<사용자>/onboarding.json` 에 있고(`kind: persona`, 실제 사람의 응답이 아님), `profile.json` 은 그 답에서 계산한 결과입니다. 테스트가 둘이 일치하는지 확인합니다.
 
-```json
-{"slack_user_id":"U0123456789","calendar_id":"example@gmail.com"}
+### 채팅 화면으로 보기
+
+```bash
+PROACTIVE_USER=seo_jiwon langgraph dev                       # 터미널 1, 출력의 API 주소를 확인
+python -m replay.seed_server --url http://127.0.0.1:2024 --until e07 --leave-pending   # 터미널 2
 ```
+
+`--leave-pending` 을 주면 승인 요청이 열린 채로 남아 Agent Chat UI에서 직접 승인·거절할 수 있습니다. 화면 준비는 `ui/README.md` 를 보세요.
+
+### 테스트
+
+```bash
+python -m pytest -q
+```
+
+## 테스트용 대역 모델
+
+`--model scripted` 는 API 키 없이 파이프라인을 확인하는 테스트 대역입니다(`proactive_agent/testing/scripted_model.py`). 이벤트 종류별로 그럴듯한 도구 호출을 내고, 실제 도구 결과에 따라 갈라집니다. 그래서 규칙 관문, 도구, 승인 중단과 재개, 기억 쓰기, 결정 로그는 진짜로 돕니다. 하지만 판단 자체는 미리 적어 둔 것이므로 에이전트 성능이 아닙니다. 결정 로그와 평가 보고서에 `scripted-test-double` 로 표시되며, 제출할 결과는 실제 모델로 돌려야 합니다.
+
+현재 저장소의 `eval/report.md` 와 `ui/captures/` 는 이 대역 모델로 만든 것입니다.
+
+## 시나리오와 기대 결정
+
+두 사용자는 같은 이틀(12월 21일 월요일, 22일 화요일)을 보냅니다. 이벤트 13개와 승인·답 5개입니다.
+
+| 사용자 | 성향 | 다르게 나와야 하는 곳 |
+|---|---|---|
+| 서지원 (`seo_jiwon`) | 착수 망설임 79, 완벽주의 염려 72, 개입 반발 46. 멈춤 상황에 '먼저 제안하고 승인 대기'를 고름 | 10:20 정체(위험 0.65)에서 원인을 묻고(ask), 화요일 보고서는 지금 공유하자고 제안 |
+| 정우진 (`jeong_woojin`) | 착수 망설임 21, 완벽주의 염려 28, 개입 반발 83. 멈춤 상황에 '물어볼 때만 돕기'를 고름 | 같은 정체에서 침묵(위험 0.32), 따라서 답도 없음(skip), 보고서도 침묵 |
+
+기대 결정은 `data/expected/<사용자>_labels.jsonl` 에 있습니다. 평가는 결정, 승인 결과, 하지 말아야 할 도구 호출(예: 거절 이력이 있는데 화요일 메일에 다시 회신 초안을 만들면 실패), 근거 id 유효성을 봅니다.
+
+## 폴더
+
+```
+proactive_agent/
+  graph.py         create_deep_agent 조립, 모델 선택
+  server.py        langgraph dev 진입점
+  middleware.py    규칙 관문, 결정 감사
+  tools.py         읽기·계산·승인 필요 도구, record_decision
+  scoring.py       점수와 배치
+  prompts.py       사용자 프로필로 만드는 시스템 프롬프트
+  onboarding.py    성향·크로노타입 문항, 채점, 프로필 쓰기, 터미널 CLI
+  onboarding_graph.py  채팅 온보딩(langgraph dev의 onboarding 어시스턴트)
+  world.py         mock 세계(캘린더·할 일·메일·편집 기록·상태 체크)와 결정 로그
+  testing/         테스트 대역 모델
+replay/            재생 CLI, langgraph dev 서버에 이벤트 넣기
+eval/              기대 결정과 비교
+data/              세계, 사용자 두 명, 시나리오, 기대 결정
+ui/                Agent Chat UI 한국어 패치와 캡처
+tests/
+```
+
+## 한계
+
+- 실제 모델로는 아직 돌리지 않았습니다. 키를 넣고 `python -m replay.run` 을 돌리면 결정 로그에 그 모델 이름이 남습니다.
+- 상태 지도(시간대별 집중·피로)는 페르소나마다 표본 하나, 새 사용자는 크로노타입으로 만든 사전값입니다. PRD의 2주 보정은 들어 있지 않습니다.
+- 성향 문항은 PRD에서 새로 쓴 문항이라 심리측정 검증을 거치지 않았습니다. 점수는 배치와 개입을 고르는 데만 씁니다.
+- 과제 평가 문항(T1–T4)과 순간 상태 문항은 온보딩에 넣지 않았습니다. 과제의 중요도와 유형은 mock 데이터에 들어 있습니다.
+- 에이전트는 사용자 캘린더의 원래 일정을 옮기지 못합니다. 옮기자는 제안은 '하루 배치' 캘린더에 새 칸으로만 들어가고, 원래 일정은 그대로 두었다고 알립니다.

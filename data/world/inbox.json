@@ -1,0 +1,21 @@
+[
+  {
+    "id": "mail_0114",
+    "from": "학과 행정실 <bio-office@example.ac.kr>",
+    "subject": "연구실 보유 장비 현황 제출 요청",
+    "received_at": "2026-12-21T11:28",
+    "due": "2026-12-23T17:00",
+    "category": "admin",
+    "task_id": "t_admin",
+    "body": "연구실별 보유 장비 현황을 첨부 양식에 맞춰 12월 23일(수) 오후 5시까지 제출해 주시기 바랍니다."
+  },
+  {
+    "id": "mail_0201",
+    "from": "학과 행정실 <bio-office@example.ac.kr>",
+    "subject": "연말 휴가 계획서 제출 안내",
+    "received_at": "2026-12-22T09:08",
+    "due": "2026-12-24T17:00",
+    "category": "admin",
+    "body": "연말 휴가 계획서를 12월 24일(목)까지 제출해 주시기 바랍니다."
+  }
+]

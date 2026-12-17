@@ -1,0 +1,67 @@
+[
+  {
+    "id": "t_ch3",
+    "title": "학위논문 3장 초안",
+    "type": "창의",
+    "importance": 0.9,
+    "due": "2026-12-31T18:00",
+    "estimate_min": 240,
+    "status": "open",
+    "file": "thesis/ch3.md",
+    "created_at": "2026-12-15T09:00"
+  },
+  {
+    "id": "t_review",
+    "title": "학회 리뷰 회신 정리",
+    "type": "반복",
+    "importance": 0.4,
+    "due": "2026-12-22T18:00",
+    "estimate_min": 50,
+    "status": "open",
+    "created_at": "2026-12-15T09:00"
+  },
+  {
+    "id": "t_admin",
+    "title": "연구실 장비 현황 제출",
+    "type": "반복",
+    "importance": 0.3,
+    "due": "2026-12-23T17:00",
+    "estimate_min": 40,
+    "status": "open",
+    "source": "mail_0114",
+    "created_at": "2026-12-21T11:28"
+  },
+  {
+    "id": "t_report",
+    "title": "공동저자 공유용 실험 보고서",
+    "type": "창의",
+    "importance": 0.7,
+    "due": "2026-12-24T18:00",
+    "estimate_min": 60,
+    "status": "polishing",
+    "file": "report/experiment_report.md",
+    "completeness": 0.9,
+    "created_at": "2026-12-15T09:00"
+  },
+  {
+    "id": "t_slides",
+    "title": "랩 미팅 발표 자료",
+    "type": "창의",
+    "importance": 0.6,
+    "due": "2026-12-21T13:00",
+    "estimate_min": 60,
+    "status": "done",
+    "done_at": "2026-12-21T12:40",
+    "created_at": "2026-12-15T09:00"
+  },
+  {
+    "id": "t_wed_prep",
+    "title": "수요일 오전 실험 준비 목록 확인",
+    "type": "반복",
+    "importance": 0.4,
+    "due": "2026-12-23T09:00",
+    "estimate_min": 15,
+    "status": "open",
+    "created_at": "2026-12-15T09:00"
+  }
+]

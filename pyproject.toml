@@ -1,0 +1,11 @@
+[project]
+name = "proactive-agent"
+version = "0.1.0"
+description = "A proactive scheduling and task-start agent built on LangChain Deep Agents (LangChain Personal Agent Hackathon 2026)"
+requires-python = ">=3.11"
+
+[tool.setuptools.packages.find]
+include = ["proactive_agent*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,1011 @@
+diff --git a/next.config.mjs b/next.config.mjs
+index fc5e0f6..46a4e89 100644
+--- a/next.config.mjs
++++ b/next.config.mjs
+@@ -1,5 +1,6 @@
+ /** @type {import('next').NextConfig} */
+ const nextConfig = {
++  devIndicators: false,
+   experimental: {
+     serverActions: {
+       bodySizeLimit: "10mb",
+diff --git a/package.json b/package.json
+index 41c57f3..2530adf 100644
+--- a/package.json
++++ b/package.json
+@@ -41,6 +41,7 @@
+     "lucide-react": "^1.64.0",
+     "next-themes": "^0.4.6",
+     "nuqs": "^2.10.2",
++    "pretendard": "^1.3.9",
+     "react": "^19.3.1",
+     "react-dom": "^19.3.1",
+     "react-markdown": "^10.1.0",
+diff --git a/src/app/globals.css b/src/app/globals.css
+index 3882f6f..864ab30 100644
+--- a/src/app/globals.css
++++ b/src/app/globals.css
+@@ -11,19 +11,19 @@
+   --card-foreground: oklch(0.145 0 0);
+   --popover: oklch(1 0 0);
+   --popover-foreground: oklch(0.145 0 0);
+-  --primary: oklch(0.205 0 0);
+-  --primary-foreground: oklch(0.985 0 0);
++  --primary: #16213a;
++  --primary-foreground: #ffffff;
+   --secondary: oklch(0.97 0 0);
+   --secondary-foreground: oklch(0.205 0 0);
+-  --muted: oklch(0.97 0 0);
+-  --muted-foreground: oklch(0.556 0 0);
++  --muted: #f1f3f7;
++  --muted-foreground: #4f5869;
+   --accent: oklch(0.97 0 0);
+   --accent-foreground: oklch(0.205 0 0);
+   --destructive: oklch(0.577 0.245 27.325);
+   --destructive-foreground: oklch(0.577 0.245 27.325);
+-  --border: oklch(0.922 0 0);
+-  --input: oklch(0.922 0 0);
+-  --ring: oklch(0.87 0 0);
++  --border: #dce1e9;
++  --input: #d5dae3;
++  --ring: #8f9bb4;
+   --chart-1: oklch(0.646 0.222 41.116);
+   --chart-2: oklch(0.6 0.118 184.704);
+   --chart-3: oklch(0.398 0.07 227.392);
+@@ -121,6 +121,12 @@
+ 
+   body {
+     @apply bg-background text-foreground;
++    font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
++    font-feature-settings: "tnum" 0;
++    word-break: keep-all;
++  }
++  ::selection {
++    background: #d6defa;
+   }
+ 
+   :root {
+diff --git a/src/app/layout.tsx b/src/app/layout.tsx
+index af31f8e..531bb41 100644
+--- a/src/app/layout.tsx
++++ b/src/app/layout.tsx
+@@ -1,17 +1,12 @@
+ import type { Metadata } from "next";
+ import "./globals.css";
+-import { Inter } from "next/font/google";
++import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
+ import React from "react";
+ import { NuqsAdapter } from "nuqs/adapters/next/app";
+ 
+-const inter = Inter({
+-  subsets: ["latin"],
+-  preload: true,
+-  display: "swap",
+-});
+ 
+ export const metadata: Metadata = {
+-  title: "Agent Chat",
++  title: "선제형 일정·착수 에이전트",
+   description: "Agent Chat UX by LangChain",
+ };
+ 
+@@ -21,8 +16,8 @@ export default function RootLayout({
+   children: React.ReactNode;
+ }>) {
+   return (
+-    <html lang="en">
+-      <body className={inter.className}>
++    <html lang="ko">
++      <body>
+         <NuqsAdapter>{children}</NuqsAdapter>
+       </body>
+     </html>
+diff --git a/src/components/plan/plan-ui.tsx b/src/components/plan/plan-ui.tsx
+new file mode 100644
+index 0000000..9c03511
+--- /dev/null
++++ b/src/components/plan/plan-ui.tsx
+@@ -0,0 +1,348 @@
++import {
++  Activity,
++  BookMarked,
++  CalendarDays,
++  CircleCheck,
++  CircleX,
++  FilePen,
++  FileText,
++  Gauge,
++  Grid2x2,
++  Inbox,
++  ListTodo,
++  Mail,
++  Share2,
++  Timer,
++} from "lucide-react";
++import { cn } from "@/lib/utils";
++
++/* The four cells of the focus x fatigue grid, plus fixed events. Colour carries meaning
++   here only: every place a cell name appears, it wears the same pair. */
++export const CELL: Record<string, { bg: string; ink: string; bar: string }> = {
++  창의: { bg: "#E2E8FF", ink: "#2A3D9E", bar: "#4A63E0" },
++  반복: { bg: "#DCF1E4", ink: "#1D6440", bar: "#2F9A5F" },
++  여가: { bg: "#FFE8D2", ink: "#8F4408", bar: "#E07A22" },
++  휴식: { bg: "#EEE6FA", ink: "#55368C", bar: "#8A69CF" },
++  고정: { bg: "#E9ECF1", ink: "#394150", bar: "#8C94A3" },
++  "내 일정": { bg: "#E9ECF1", ink: "#394150", bar: "#8C94A3" },
++};
++
++type Block = {
++  date?: string;
++  start: string;
++  end: string;
++  title: string;
++  cell: string;
++  changed?: boolean;
++};
++
++const toMin = (t: string) => {
++  const [h, m] = t.split(":").map(Number);
++  return h * 60 + m;
++};
++
++const WEEKDAY = ["일", "월", "화", "수", "목", "금", "토"];
++
++function dayLabel(date: string) {
++  const d = new Date(`${date}T00:00:00`);
++  if (Number.isNaN(d.getTime())) return date;
++  return `${d.getMonth() + 1}월 ${d.getDate()}일 ${WEEKDAY[d.getDay()]}요일`;
++}
++
++export function CellPill({ cell }: { cell: string }) {
++  const c = CELL[cell] ?? CELL["고정"];
++  return (
++    <span
++      className="inline-flex h-7 items-center justify-center rounded-full px-3 text-[14px] font-semibold"
++      style={{ background: c.bg, color: c.ink }}
++    >
++      {cell}
++    </span>
++  );
++}
++
++const PX_PER_HOUR = 56;
++const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:00`;
++
++function shortDay(date: string) {
++  const d = new Date(`${date}T00:00:00`);
++  if (Number.isNaN(d.getTime())) return date;
++  return `${d.getMonth() + 1}/${d.getDate()} ${WEEKDAY[d.getDay()]}`;
++}
++
++/* One placed block: a tinted rectangle in its cell's colours. A changed block gets a full
++   dark outline and a "바뀜" tag, never a side bar. */
++function SlotBlock({ b, top, height, lane, lanes }: { b: Block; top: number; height: number; lane: number; lanes: number }) {
++  const c = CELL[b.cell] ?? CELL["고정"];
++  const roomy = height >= 58;
++  const kind = b.cell === "내 일정" ? "내 캘린더 일정, 그대로 둠" : b.cell;
++  return (
++    <div
++      title={`${b.start}–${b.end} ${b.title}`}
++      className={cn(
++        "absolute overflow-hidden rounded-lg px-3",
++        roomy ? "py-1.5" : "flex items-center",
++        b.changed && "ring-2 ring-[#16213A]",
++      )}
++      style={{
++        top: top + 2,
++        height: height - 4,
++        left: `calc(${(lane / lanes) * 100}% + 8px)`,
++        width: `calc(${100 / lanes}% - 12px)`,
++        background: c.bg,
++        color: c.ink,
++      }}
++    >
++      {roomy ? (
++        <>
++          <div className="flex items-start justify-between gap-2">
++            <p className={cn("text-[15px] leading-6 font-semibold", height >= 100 ? "line-clamp-2" : "truncate")}>{b.title}</p>
++            {b.changed && <span className="shrink-0 text-[14px] leading-6 font-semibold text-[#16213A]">바뀜</span>}
++          </div>
++          <p className={cn("text-[14px] leading-5 tabular-nums", height >= 100 ? "line-clamp-2" : "truncate")}>
++            {b.start}–{b.end} · {kind}
++          </p>
++        </>
++      ) : (
++        <p className="flex w-full min-w-0 items-center gap-2 text-[14px] leading-5">
++          <span className="shrink-0 font-semibold">{b.title}</span>
++          <span className="min-w-0 truncate tabular-nums">{b.start}–{b.end}</span>
++          {b.changed && <span className="ml-auto shrink-0 font-semibold text-[#16213A]">바뀜</span>}
++        </p>
++      )}
++    </div>
++  );
++}
++
++/* Overlapping blocks sit side by side, as in a calendar app: each run of overlapping
++   blocks is split into lanes. */
++function withLanes(blocks: Block[]) {
++  const sorted = [...blocks].sort((a, b) => toMin(a.start) - toMin(b.start) || toMin(b.end) - toMin(a.end));
++  const out: { b: Block; lane: number; lanes: number }[] = [];
++  let group: { b: Block; lane: number; lanes: number }[] = [];
++  let groupEnd = -1;
++  const close = () => {
++    const n = Math.max(1, ...group.map((g) => g.lane + 1));
++    group.forEach((g) => (g.lanes = n));
++    out.push(...group);
++    group = [];
++  };
++  for (const b of sorted) {
++    if (group.length && toMin(b.start) >= groupEnd) close();
++    const ends: number[] = [];
++    group.forEach((g) => (ends[g.lane] = Math.max(ends[g.lane] ?? 0, toMin(g.b.end))));
++    let lane = ends.findIndex((e) => e <= toMin(b.start));
++    if (lane < 0) lane = ends.length;
++    group.push({ b, lane, lanes: 1 });
++    groupEnd = Math.max(groupEnd, toMin(b.end));
++  }
++  if (group.length) close();
++  return out;
++}
++
++/* Day view: time runs down the left, each date is a column of placed blocks.
++   A block moved to another day shows up in that day's column. */
++function DayCalendar({ date, blocks }: { date: string; blocks: Block[] }) {
++  const dates = Array.from(new Set([date, ...blocks.map((b) => b.date ?? date)])).sort();
++  const lo = Math.floor(Math.min(...blocks.map((b) => toMin(b.start))) / 60) * 60;
++  const hi = Math.ceil(Math.max(...blocks.map((b) => toMin(b.end))) / 60) * 60;
++  const hours: number[] = [];
++  for (let h = lo; h <= hi; h += 60) hours.push(h);
++  const y = (m: number) => ((m - lo) / 60) * PX_PER_HOUR;
++  const height = y(hi);
++  const multi = dates.length > 1;
++  // the day being planned gets more room; days that only receive moved blocks stay narrower
++  const cols = multi ? `64px 2fr repeat(${dates.length - 1}, 1fr)` : "64px 1fr";
++
++  return (
++    <div className="px-5 pb-5">
++      {multi && (
++        <div className="grid pb-2" style={{ gridTemplateColumns: cols }}>
++          <span />
++          {dates.map((d) => (
++            <p key={d} className="px-2 text-[15px] font-semibold text-[#141B2D]">
++              {shortDay(d)}
++              {d !== date && <span className="ml-2 font-medium text-[#3C4454]">옮기는 칸</span>}
++            </p>
++          ))}
++        </div>
++      )}
++      <div className="grid" style={{ gridTemplateColumns: cols }}>
++        <div className="relative" style={{ height }}>
++          {hours.map((h) => (
++            <span
++              key={h}
++              className="absolute right-3 -translate-y-1/2 text-[14px] text-[#4F5869] tabular-nums"
++              style={{ top: y(h) }}
++            >
++              {hhmm(h)}
++            </span>
++          ))}
++        </div>
++        {dates.map((d) => (
++          <div key={d} className="relative border-l border-[#E1E5EC]" style={{ height }}>
++            {hours.map((h) => (
++              <div key={h} className="absolute right-0 left-0 border-t border-[#E6E9EF]" style={{ top: y(h) }} />
++            ))}
++            {withLanes(blocks.filter((b) => (b.date ?? date) === d)).map(({ b, lane, lanes }) => (
++              <SlotBlock
++                key={`${d}-${b.start}-${b.title}`}
++                b={b}
++                top={y(toMin(b.start))}
++                height={y(toMin(b.end)) - y(toMin(b.start))}
++                lane={lane}
++                lanes={lanes}
++              />
++            ))}
++          </div>
++        ))}
++      </div>
++    </div>
++  );
++}
++
++export function DayPlanCard({ date, blocks }: { date: string; blocks: Block[] }) {
++  if (!Array.isArray(blocks) || blocks.length === 0) return null;
++  return (
++    <div className="overflow-hidden rounded-xl border border-[#DCE1E9] bg-white">
++      <div className="flex items-baseline justify-between px-5 pt-4 pb-4">
++        <p className="text-[16px] font-semibold text-[#141B2D]">{dayLabel(date)} 배치안</p>
++        <p className="flex items-center gap-2 text-[14px] text-[#3C4454]">
++          <span className="inline-block size-3.5 rounded-[4px] ring-2 ring-[#16213A]" />
++          바뀐 칸
++        </p>
++      </div>
++      <DayCalendar date={date} blocks={blocks} />
++    </div>
++  );
++}
++
++export function EmailPreview({ to, subject, body }: { to: string; subject: string; body: string }) {
++  return (
++    <div className="overflow-hidden rounded-xl border border-[#DCE1E9] bg-white">
++      <div className="flex items-center gap-2 px-5 pt-4 pb-2">
++        <Mail className="size-4 text-[#16213A]" />
++        <p className="text-[16px] font-semibold text-[#141B2D]">회신 초안</p>
++      </div>
++      <dl className="grid grid-cols-[84px_1fr] gap-x-3 gap-y-1.5 px-5 pb-4 text-[15px]">
++        <dt className="text-[#4F5869]">받는 사람</dt>
++        <dd className="text-[#141B2D]">{to}</dd>
++        <dt className="text-[#4F5869]">제목</dt>
++        <dd className="font-medium text-[#141B2D]">{subject}</dd>
++      </dl>
++      <div className="border-t border-[#E6E9EF] px-5 py-4 text-[15px] leading-7 whitespace-pre-wrap text-[#141B2D]">
++        {body}
++      </div>
++    </div>
++  );
++}
++
++type Call = { name?: string; args?: Record<string, any>; id?: string };
++
++const READ_TOOLS: Record<string, { icon: typeof FileText; label: (a: Record<string, any>) => string; mono?: boolean }> = {
++  read_calendar: { icon: CalendarDays, label: (a) => `캘린더 ${String(a.date ?? "").slice(5).replace("-", "/")}` },
++  read_tasks: { icon: ListTodo, label: () => "할 일 목록" },
++  read_task: { icon: ListTodo, label: (a) => `할 일 · ${a.task_id ?? ""}` },
++  read_activity: { icon: Activity, label: (a) => `편집 기록 · ${a.task_id ?? a.file ?? ""}` },
++  read_state: { icon: Gauge, label: () => "상태 체크" },
++  read_message: { icon: Mail, label: () => "받은 메일" },
++  read_file: { icon: FileText, label: (a) => String(a.file_path ?? ""), mono: true },
++  plan_day: { icon: CalendarDays, label: () => "하루 배치 계산" },
++  assess_stall: { icon: Timer, label: () => "착수 정체 위험" },
++  assess_completion: { icon: Timer, label: () => "마무리 정체 위험" },
++  check_state_fit: { icon: Gauge, label: () => "상태와 과제 맞춤" },
++  classify_message: { icon: Grid2x2, label: () => "중요도·긴급도 분류" },
++  add_to_batch_slot: { icon: Inbox, label: (a) => `묶음 칸 ${a.start ?? ""}–${a.end ?? ""}` },
++  consolidate_memory: { icon: BookMarked, label: () => "하루 기억 정리" },
++};
++
++export const isReadCall = (name?: string) => !!name && name in READ_TOOLS;
++
++export function EvidenceChips({ calls }: { calls: Call[] }) {
++  if (calls.length === 0) return null;
++  return (
++    <div className="flex flex-wrap items-center gap-2">
++      <span className="text-[14px] font-medium text-[#3C4454]">읽고 계산한 근거</span>
++      {calls.map((c, i) => {
++        const spec = READ_TOOLS[c.name ?? ""];
++        const Icon = spec.icon;
++        return (
++          <span
++            key={c.id ?? i}
++            className={cn(
++              "inline-flex h-8 items-center gap-1.5 rounded-full border border-[#D5DAE3] bg-white px-3 text-[14px] text-[#2B3242]",
++              spec.mono && "font-mono text-[13px]",
++            )}
++          >
++            <Icon className="size-4 text-[#16213A]" />
++            {spec.label(c.args ?? {})}
++          </span>
++        );
++      })}
++    </div>
++  );
++}
++
++export function FileWriteLine({ call }: { call: Call }) {
++  const path = String(call.args?.file_path ?? "");
++  const verb = call.name === "edit_file" ? "고쳐 씀" : "저장";
++  return (
++    <p className="flex items-center gap-2 text-[14px] text-[#2B3242]">
++      <FilePen className="size-4 text-[#16213A]" />
++      <span className="font-medium">{verb}</span>
++      <code className="rounded bg-[#EEF0F4] px-1.5 py-0.5 font-mono text-[13px]">{path}</code>
++    </p>
++  );
++}
++
++export function SharePreview({ path, to, message }: { path: string; to: string; message: string }) {
++  return (
++    <div className="overflow-hidden rounded-xl border border-[#DCE1E9] bg-white">
++      <div className="flex items-center gap-2 px-5 pt-4 pb-2">
++        <Share2 className="size-4 text-[#16213A]" />
++        <p className="text-[16px] font-semibold text-[#141B2D]">공유 초안</p>
++      </div>
++      <dl className="grid grid-cols-[84px_1fr] gap-x-3 gap-y-1.5 px-5 pb-4 text-[15px]">
++        <dt className="text-[#4F5869]">파일</dt>
++        <dd className="font-mono text-[14px] text-[#141B2D]">{path}</dd>
++        <dt className="text-[#4F5869]">받는 사람</dt>
++        <dd className="text-[#141B2D]">{to}</dd>
++      </dl>
++      <div className="border-t border-[#E6E9EF] px-5 py-4 text-[15px] leading-7 whitespace-pre-wrap text-[#141B2D]">
++        {message}
++      </div>
++    </div>
++  );
++}
++
++export const GATED = new Set(["write_calendar", "send_email", "share_file"]);
++/* Bookkeeping the person never needs to see: the decision record goes to the log. */
++export const HIDDEN = new Set(["record_decision"]);
++
++export function DecisionLine({ toolName, content }: { toolName: string; content: string }) {
++  const rejected = content.startsWith("User rejected");
++  if (rejected) {
++    const reason = content.split("reason:").slice(1).join("reason:").trim();
++    return (
++      <p className="flex items-center gap-2 text-[15px] text-[#7A1E12]">
++        <CircleX className="size-4" />
++        <span className="font-semibold">거절함</span>
++        {reason && <span className="text-[#2B3242]">“{reason}”</span>}
++      </p>
++    );
++  }
++  return (
++    <p className="flex items-center gap-2 text-[15px] text-[#1D6440]">
++      <CircleCheck className="size-4" />
++      <span className="font-semibold">승인 후 실행</span>
++      <span className="text-[#2B3242]">{content}</span>
++    </p>
++  );
++}
++
++export function approvalTitle(name?: string) {
++  if (name === "write_calendar") return "이 배치를 캘린더에 반영할까요?";
++  if (name === "send_email") return "이 회신을 보낼까요?";
++  if (name === "share_file") return "이 파일을 공유할까요?";
++  return `${name ?? "이 작업"}을 실행할까요?`;
++}
+diff --git a/src/components/thread/agent-inbox/components/thread-actions-view.tsx b/src/components/thread/agent-inbox/components/thread-actions-view.tsx
+index 2eba9da..66df896 100644
+--- a/src/components/thread/agent-inbox/components/thread-actions-view.tsx
++++ b/src/components/thread/agent-inbox/components/thread-actions-view.tsx
+@@ -10,6 +10,9 @@ import { useQueryState } from "nuqs";
+ import { constructOpenInStudioURL, buildDecisionFromState } from "../utils";
+ import { Decision, HITLRequest, DecisionType, ActionRequest } from "../types";
+ import { useStreamContext } from "@/providers/Stream";
++import { Textarea } from "@/components/ui/textarea";
++import { ShieldCheck } from "lucide-react";
++import { approvalTitle } from "@/components/plan/plan-ui";
+ 
+ interface ThreadActionsViewProps {
+   interrupt: Interrupt<HITLRequest>;
+@@ -94,6 +97,8 @@ export function ThreadActionsView({
+     Map<number, Decision>
+   >(new Map());
+   const [submittingAll, setSubmittingAll] = useState(false);
++  const [rejecting, setRejecting] = useState(false);
++  const [showFullForm, setShowFullForm] = useState(false);
+ 
+   const hitlValue = interrupt.value;
+   const actionRequests = useMemo(
+@@ -308,6 +313,104 @@ export function ThreadActionsView({
+   }
+   const interruptValue = singleActionInterrupt.value as HITLRequest;
+ 
++  if (!hasMultipleActions && !showFullForm) {
++    const action = interruptValue.action_requests?.[0];
++    const allowed = interruptValue.review_configs?.[0]?.allowed_decisions ?? [];
++    const rejectResponse = humanResponse.find((r) => r.type === "reject");
++    const setReason = (text: string) => {
++      const trimmed = text.trim();
++      setHasAddedResponse(!!trimmed);
++      setSelectedSubmitType(trimmed ? "reject" : approveAllowed ? "approve" : undefined);
++      setHumanResponse((prev) =>
++        prev.map((r) => (r.type === "reject" ? { type: "reject", message: text } : r)),
++      );
++    };
++    const cancelReject = () => {
++      setReason("");
++      setRejecting(false);
++    };
++    if (streamFinished) {
++      return (
++        <p className="text-[15px] font-medium text-[#1D6440]">결정을 전달했습니다.</p>
++      );
++    }
++    return (
++      <div className="flex w-full flex-col gap-4">
++        <div className="flex items-start gap-3">
++          <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-[#16213A] text-white">
++            <ShieldCheck className="size-4" />
++          </span>
++          <div className="flex flex-col gap-1">
++            <p className="text-[16px] font-semibold text-[#141B2D]">
++              {approvalTitle(action?.name)}
++            </p>
++            {action?.description && (
++              <p className="text-[15px] text-[#3C4454]">{action.description}</p>
++            )}
++          </div>
++        </div>
++        {rejecting && (
++          <Textarea
++            autoFocus
++            rows={3}
++            disabled={loading}
++            value={rejectResponse?.message ?? ""}
++            onChange={(e) => setReason(e.target.value)}
++            placeholder="거절하는 이유를 적어 주세요. 다음 판단에 선호로 반영합니다."
++            className="bg-white text-[15px]"
++          />
++        )}
++        <div className="flex flex-wrap items-center gap-2">
++          {!rejecting ? (
++            <>
++              {approveAllowed && (
++                <Button
++                  variant="brand"
++                  disabled={actionsDisabled}
++                  onClick={handleSubmit}
++                >
++                  승인
++                </Button>
++              )}
++              {allowed.includes("reject") && (
++                <Button
++                  variant="outline"
++                  className="bg-white"
++                  disabled={actionsDisabled}
++                  onClick={() => setRejecting(true)}
++                >
++                  거절
++                </Button>
++              )}
++              {allowed.includes("edit") && (
++                <Button
++                  variant="ghost"
++                  disabled={actionsDisabled}
++                  onClick={() => setShowFullForm(true)}
++                >
++                  고쳐서 승인
++                </Button>
++              )}
++            </>
++          ) : (
++            <>
++              <Button
++                variant="brand"
++                disabled={actionsDisabled || !hasAddedResponse}
++                onClick={handleSubmit}
++              >
++                거절 보내기
++              </Button>
++              <Button variant="ghost" disabled={actionsDisabled} onClick={cancelReject}>
++                취소
++              </Button>
++            </>
++          )}
++        </div>
++      </div>
++    );
++  }
++
+   return (
+     <div className="flex min-h-full w-full max-w-full flex-col gap-9">
+       <div className="flex w-full flex-wrap items-center justify-between gap-3">
+diff --git a/src/components/thread/agent-inbox/index.tsx b/src/components/thread/agent-inbox/index.tsx
+index 9fbc181..cf73af2 100644
+--- a/src/components/thread/agent-inbox/index.tsx
++++ b/src/components/thread/agent-inbox/index.tsx
+@@ -57,7 +57,7 @@ export function ThreadView({ interrupt }: ThreadViewProps) {
+   }
+ 
+   return (
+-    <div className="flex h-full w-full flex-col rounded-2xl bg-gray-50 p-8 lg:flex-row">
++    <div className="flex h-full w-full flex-col rounded-xl border border-[#D5DAE3] bg-[#F5F6F9] p-5 lg:flex-row">
+       {showSidePanel ? (
+         <StateView
+           handleShowSidePanel={handleShowSidePanel}
+diff --git a/src/components/thread/history/index.tsx b/src/components/thread/history/index.tsx
+index c2e0083..42b682e 100644
+--- a/src/components/thread/history/index.tsx
++++ b/src/components/thread/history/index.tsx
+@@ -1,4 +1,5 @@
+ import { Button } from "@/components/ui/button";
++import { cn } from "@/lib/utils";
+ import { useThreads } from "@/providers/Thread";
+ import { Thread } from "@langchain/langgraph-sdk";
+ import { useEffect } from "react";
+@@ -15,6 +16,37 @@ import { Skeleton } from "@/components/ui/skeleton";
+ import { PanelRightOpen, PanelRightClose } from "lucide-react";
+ import { useMediaQuery } from "@/hooks/useMediaQuery";
+ 
++/* Event threads carry their event time in metadata: list them in the order they happened. */
++const eventTs = (t: Thread) => String((t.metadata as Record<string, unknown> | null)?.ts ?? "");
++const byEventTime = (a: Thread, b: Thread) => eventTs(a).localeCompare(eventTs(b));
++
++/* Event threads start with a hidden "[event] {json}" message from the replay. */
++const EVENT_LABEL: Record<string, string> = {
++  "day.start": "하루 시작",
++  "block.upcoming": "블록 10분 전",
++  "calendar.synced": "캘린더 재수집",
++  "activity.stall": "착수 정체 감지",
++  "message.received": "새 메일",
++  "state.checkin": "상태 체크",
++  "reminder.due": "리마인더",
++  "day.end": "하루 끝",
++  "deadline.changed": "마감 변경",
++  "task.polishing": "마무리 정체",
++};
++const WEEK = ["일", "월", "화", "수", "목", "금", "토"];
++
++function parseEvent(text: string): { when: string; label: string; code: string } | null {
++  if (!text.startsWith("[event] ")) return null;
++  try {
++    const ev = JSON.parse(text.slice(8));
++    const d = new Date(`${ev.ts}:00`);
++    const when = `${WEEK[d.getDay()]} ${String(ev.ts).slice(11, 16)}`;
++    return { when, label: EVENT_LABEL[ev.type] ?? ev.type, code: ev.type };
++  } catch {
++    return null;
++  }
++}
++
+ function ThreadList({
+   threads,
+   onThreadClick,
+@@ -26,7 +58,7 @@ function ThreadList({
+ 
+   return (
+     <div className="flex h-full w-full flex-col items-start justify-start gap-2 overflow-y-scroll [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-gray-300 [&::-webkit-scrollbar-track]:bg-transparent">
+-      {threads.map((t) => {
++      {[...threads].sort(byEventTime).map((t) => {
+         let itemText = t.thread_id;
+         if (
+           typeof t.values === "object" &&
+@@ -38,14 +70,24 @@ function ThreadList({
+           const firstMessage = t.values.messages[0];
+           itemText = getContentString(firstMessage.content);
+         }
++        const ev = parseEvent(itemText);
++        const m = ev ? null : itemText.match(/^(\S+ \d{2}:\d{2}) (.+?) \(([\w.]+)\)$/);
++        const when = ev?.when ?? m?.[1];
++        const label = ev?.label ?? m?.[2] ?? itemText;
++        const code = ev?.code ?? m?.[3];
++        const active = t.thread_id === threadId;
++        const waiting = t.status === "interrupted";
+         return (
+           <div
+             key={t.thread_id}
+-            className="w-full px-1"
++            className="w-full px-3"
+           >
+-            <Button
+-              variant="ghost"
+-              className="w-[280px] items-start justify-start text-left font-normal"
++            <button
++              type="button"
++              className={cn(
++                "flex w-full cursor-pointer flex-col items-start gap-1 rounded-lg px-3 py-2.5 text-left transition-colors",
++                active ? "bg-[#26324D]" : "hover:bg-[#1C2640]",
++              )}
+               onClick={(e) => {
+                 e.preventDefault();
+                 onThreadClick?.(t.thread_id);
+@@ -53,8 +95,21 @@ function ThreadList({
+                 setThreadId(t.thread_id);
+               }}
+             >
+-              <p className="truncate text-ellipsis">{itemText}</p>
+-            </Button>
++              <span className="flex w-full items-center gap-2">
++                {when && (
++                  <span className="text-[14px] text-[#B4BED1] tabular-nums">{when}</span>
++                )}
++                {waiting && (
++                  <span className="ml-auto rounded-full bg-[#F2C14E] px-2 py-0.5 text-[13px] font-semibold text-[#2B1D00]">
++                    승인 대기
++                  </span>
++                )}
++              </span>
++              <span className="w-full truncate text-[15px] text-[#EEF1F7]">{label}</span>
++              {code && (
++                <code className="font-mono text-[13px] text-[#93A0B8]">{code}</code>
++              )}
++            </button>
+           </div>
+         );
+       })}
+@@ -96,10 +151,10 @@ export default function ThreadHistory() {
+ 
+   return (
+     <>
+-      <div className="shadow-inner-right hidden h-screen w-[300px] shrink-0 flex-col items-start justify-start gap-6 border-r-[1px] border-slate-300 lg:flex">
++      <div className="hidden h-screen w-[300px] shrink-0 flex-col items-start justify-start gap-4 bg-[#141B2D] lg:flex">
+         <div className="flex w-full items-center justify-between px-4 pt-1.5">
+           <Button
+-            className="hover:bg-gray-100"
++            className="text-[#DCE2EE] hover:bg-[#1C2640] hover:text-white"
+             variant="ghost"
+             onClick={() => setChatHistoryOpen((p) => !p)}
+           >
+@@ -109,8 +164,8 @@ export default function ThreadHistory() {
+               <PanelRightClose className="size-5" />
+             )}
+           </Button>
+-          <h1 className="text-xl font-semibold tracking-tight">
+-            Thread History
++          <h1 className="text-[16px] font-semibold text-[#EEF1F7]">
++            재생 이벤트
+           </h1>
+         </div>
+         {threadsLoading ? (
+@@ -132,7 +187,7 @@ export default function ThreadHistory() {
+             className="flex lg:hidden"
+           >
+             <SheetHeader>
+-              <SheetTitle>Thread History</SheetTitle>
++              <SheetTitle>이벤트</SheetTitle>
+             </SheetHeader>
+             <ThreadList
+               threads={threads}
+diff --git a/src/components/thread/index.tsx b/src/components/thread/index.tsx
+index fbb71e7..d65d312 100644
+--- a/src/components/thread/index.tsx
++++ b/src/components/thread/index.tsx
+@@ -82,7 +82,7 @@ function ScrollToBottom(props: { className?: string }) {
+       onClick={() => scrollToBottom()}
+     >
+       <ArrowDown className="h-4 w-4" />
+-      <span>Scroll to bottom</span>
++      <span>아래로</span>
+     </Button>
+   );
+ }
+@@ -283,7 +283,7 @@ export function Thread() {
+     <div className="flex h-screen w-full overflow-hidden">
+       <div className="relative hidden lg:flex">
+         <motion.div
+-          className="absolute z-20 h-full overflow-hidden border-r bg-white"
++          className="absolute z-20 h-full overflow-hidden bg-[#141B2D]"
+           style={{ width: 300 }}
+           animate={
+             isLargeScreen
+@@ -349,9 +349,7 @@ export function Thread() {
+                   </Button>
+                 )}
+               </div>
+-              <div className="absolute top-2 right-4 flex items-center">
+-                <OpenGitHubRepo />
+-              </div>
++
+             </div>
+           )}
+           {chatStarted && (
+@@ -384,30 +382,15 @@ export function Thread() {
+                     damping: 30,
+                   }}
+                 >
+-                  <LangGraphLogoSVG
+-                    width={32}
+-                    height={32}
+-                  />
+-                  <span className="text-xl font-semibold tracking-tight">
+-                    Agent Chat
++                  <span className="text-[18px] font-semibold tracking-[-0.01em] text-[#141B2D]">
++                    선제형 일정·착수 에이전트
+                   </span>
+                 </motion.button>
+-                <ConnectedHost apiUrl={stream.apiUrl} />
+               </div>
+ 
+-              <div className="flex items-center gap-4">
+-                <div className="flex items-center">
+-                  <OpenGitHubRepo />
+-                </div>
+-                <TooltipIconButton
+-                  size="lg"
+-                  className="p-4"
+-                  tooltip="New thread"
+-                  variant="ghost"
+-                  onClick={() => setThreadId(null)}
+-                >
+-                  <SquarePen className="size-5" />
+-                </TooltipIconButton>
++              <div className="flex items-center gap-2 pr-3 text-[15px] text-[#2B3242]">
++                <span className="font-semibold text-[#141B2D]">서지원</span>
++                <span>12월 21–22일 재생</span>
+               </div>
+ 
+               <div className="from-background to-background/0 absolute inset-x-0 top-full h-5 bg-gradient-to-b" />
+@@ -461,9 +444,8 @@ export function Thread() {
+                 <div className="sticky bottom-0 flex flex-col items-center gap-8 bg-white">
+                   {!chatStarted && (
+                     <div className="flex items-center gap-3">
+-                      <LangGraphLogoSVG className="h-8 flex-shrink-0" />
+                       <h1 className="text-2xl font-semibold tracking-tight">
+-                        Agent Chat
++                        선제형 일정·착수 에이전트
+                       </h1>
+                     </div>
+                   )}
+@@ -504,7 +486,7 @@ export function Thread() {
+                             form?.requestSubmit();
+                           }
+                         }}
+-                        placeholder="Type your message..."
++                        placeholder="에이전트에게 답하기"
+                         className="field-sizing-content resize-none border-none bg-transparent p-3.5 pb-0 shadow-none ring-0 outline-none focus:ring-0 focus:outline-none"
+                       />
+ 
+@@ -520,7 +502,7 @@ export function Thread() {
+                               htmlFor="render-tool-calls"
+                               className="text-sm text-gray-600"
+                             >
+-                              Hide Tool Calls
++                              근거 숨기기
+                             </Label>
+                           </div>
+                         </div>
+@@ -529,8 +511,8 @@ export function Thread() {
+                           className="flex cursor-pointer items-center gap-2"
+                         >
+                           <Plus className="size-5 text-gray-600" />
+-                          <span className="text-sm text-gray-600">
+-                            Upload PDF or Image
++                          <span className="text-sm text-gray-700">
++                            파일 첨부
+                           </span>
+                         </Label>
+                         <input
+@@ -548,7 +530,7 @@ export function Thread() {
+                             className="ml-auto"
+                           >
+                             <LoaderCircle className="h-4 w-4 animate-spin" />
+-                            Cancel
++                            멈추기
+                           </Button>
+                         ) : (
+                           <Button
+@@ -559,7 +541,7 @@ export function Thread() {
+                               (!input.trim() && contentBlocks.length === 0)
+                             }
+                           >
+-                            Send
++                            보내기
+                           </Button>
+                         )}
+                       </div>
+diff --git a/src/components/thread/messages/ai.tsx b/src/components/thread/messages/ai.tsx
+index 3c4c3b3..7df8d26 100644
+--- a/src/components/thread/messages/ai.tsx
++++ b/src/components/thread/messages/ai.tsx
+@@ -11,6 +11,7 @@ import { ToolCalls, ToolResult } from "./tool-calls";
+ import { MessageContentComplex } from "@langchain/core/messages";
+ import { Fragment } from "react/jsx-runtime";
+ import { isAgentInboxInterruptSchema } from "@/lib/agent-inbox-interrupt";
++import { isReadCall } from "@/components/plan/plan-ui";
+ import { ThreadView } from "../agent-inbox";
+ import { useQueryState, parseAsBoolean } from "nuqs";
+ import { GenericInterruptView } from "./generic-interrupt";
+@@ -145,6 +146,13 @@ export function AssistantMessage({
+   if (isToolResult && hideToolCalls) {
+     return null;
+   }
++  const toolName = isToolResult ? ((message as any).name as string | undefined) : undefined;
++  const silentTool =
++    !!toolName &&
++    (isReadCall(toolName) || toolName === "write_file" || toolName === "edit_file");
++  if (silentTool && !(isLastMessage && threadInterrupt)) {
++    return null;
++  }
+ 
+   return (
+     <div className="group mr-auto flex w-full items-start gap-2">
+@@ -191,6 +199,7 @@ export function AssistantMessage({
+               isLastMessage={isLastMessage}
+               hasNoAIOrToolMessages={hasNoAIOrToolMessages}
+             />
++            {contentString.length > 0 && (
+             <div
+               className={cn(
+                 "mr-auto flex items-center gap-2 transition-opacity",
+@@ -210,6 +219,7 @@ export function AssistantMessage({
+                 handleRegenerate={() => handleRegenerate(parentCheckpoint)}
+               />
+             </div>
++            )}
+           </>
+         )}
+       </div>
+diff --git a/src/components/thread/messages/tool-calls.tsx b/src/components/thread/messages/tool-calls.tsx
+index b66e8a2..13b6edd 100644
+--- a/src/components/thread/messages/tool-calls.tsx
++++ b/src/components/thread/messages/tool-calls.tsx
+@@ -2,12 +2,23 @@ import { AIMessage, ToolMessage } from "@langchain/langgraph-sdk";
+ import { useState } from "react";
+ import { motion, AnimatePresence } from "framer-motion";
+ import { ChevronDown, ChevronUp } from "lucide-react";
++import {
++  DayPlanCard,
++  DecisionLine,
++  EmailPreview,
++  EvidenceChips,
++  FileWriteLine,
++  GATED,
++  HIDDEN,
++  isReadCall,
++  SharePreview,
++} from "@/components/plan/plan-ui";
+ 
+ function isComplexValue(value: any): boolean {
+   return Array.isArray(value) || (typeof value === "object" && value !== null);
+ }
+ 
+-export function ToolCalls({
++function ToolCallsRaw({
+   toolCalls,
+ }: {
+   toolCalls: AIMessage["tool_calls"];
+@@ -65,7 +76,7 @@ export function ToolCalls({
+   );
+ }
+ 
+-export function ToolResult({ message }: { message: ToolMessage }) {
++function ToolResultRaw({ message }: { message: ToolMessage }) {
+   const [isExpanded, setIsExpanded] = useState(false);
+ 
+   let parsedContent: any;
+@@ -189,3 +200,50 @@ export function ToolResult({ message }: { message: ToolMessage }) {
+     </div>
+   );
+ }
++
++export function ToolCalls({
++  toolCalls,
++}: {
++  toolCalls: AIMessage["tool_calls"];
++}) {
++  if (!toolCalls || toolCalls.length === 0) return null;
++  const visible = toolCalls.filter((tc) => !HIDDEN.has(tc.name));
++  const reads = visible.filter((tc) => isReadCall(tc.name));
++  const rest = visible.filter((tc) => !isReadCall(tc.name));
++  const shown = ["write_calendar", "send_email", "share_file", "write_file", "edit_file"];
++  const other = rest.filter((tc) => !shown.includes(tc.name));
++  if (reads.length === 0 && rest.length === 0) return null;
++  return (
++    <div className="flex flex-col gap-3">
++      <EvidenceChips calls={reads} />
++      {rest.map((tc, i) => {
++        const a = (tc.args ?? {}) as Record<string, any>;
++        if (tc.name === "write_calendar")
++          return <DayPlanCard key={tc.id ?? i} date={a.date} blocks={a.blocks} />;
++        if (tc.name === "send_email")
++          return <EmailPreview key={tc.id ?? i} to={a.to} subject={a.subject} body={a.body} />;
++        if (tc.name === "share_file")
++          return <SharePreview key={tc.id ?? i} path={a.path} to={a.to} message={a.message} />;
++        if (tc.name === "write_file" || tc.name === "edit_file")
++          return <FileWriteLine key={tc.id ?? i} call={tc} />;
++        return null;
++      })}
++      {other.length > 0 && <ToolCallsRaw toolCalls={other} />}
++    </div>
++  );
++}
++
++export function ToolResult({ message }: { message: ToolMessage }) {
++  const name = (message as any).name as string | undefined;
++  if (name && GATED.has(name)) {
++    const text =
++      typeof message.content === "string"
++        ? message.content
++        : JSON.stringify(message.content);
++    return <DecisionLine toolName={name} content={text} />;
++  }
++  if (name && (isReadCall(name) || HIDDEN.has(name) || name === "write_file" || name === "edit_file")) {
++    return null;
++  }
++  return <ToolResultRaw message={message} />;
++}
+diff --git a/src/components/ui/button.tsx b/src/components/ui/button.tsx
+index 333e432..a57e965 100644
+--- a/src/components/ui/button.tsx
++++ b/src/components/ui/button.tsx
+@@ -19,7 +19,7 @@ const buttonVariants = cva(
+           "bg-secondary text-secondary-foreground shadow-xs hover:bg-secondary/80",
+         ghost: "hover:bg-accent hover:text-accent-foreground",
+         link: "text-primary underline-offset-4 hover:underline",
+-        brand: "bg-[#2F6868] hover:bg-[#2F6868]/90 border-[#2F6868] text-white",
++        brand: "bg-[#16213A] hover:bg-[#24324F] border-[#16213A] text-white",
+       },
+       size: {
+         default: "h-9 px-4 py-2 has-[>svg]:px-3",

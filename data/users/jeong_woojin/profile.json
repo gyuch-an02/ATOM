@@ -1,0 +1,56 @@
+{
+  "user_id": "jeong_woojin",
+  "name": "정우진",
+  "role": "시니어 연구원",
+  "goal": "싫은 행정 일은 묶어서 치우고, 나머지는 스스로 결정한다",
+  "dims": {
+    "initiation_hesitation": 21,
+    "procrastination": 21,
+    "self_efficacy": 78,
+    "impulsivity": 29,
+    "perfectionism_concern": 28,
+    "workload": 50,
+    "reactance": 83
+  },
+  "high_standards": 67,
+  "intervention_pref": {
+    "deadline_not_started": "only_when_asked",
+    "stall": "only_when_asked",
+    "missed_plan": "nothing",
+    "overload": "prepare_silently"
+  },
+  "style": {
+    "voice": "plain",
+    "tone": "담백하게, 바뀐 것만 짧게, 선택권을 돌려주는 말투",
+    "length": "짧게",
+    "avoid": [
+      "명령조",
+      "잦은 알림",
+      "자동 발송"
+    ]
+  },
+  "sleep": {
+    "start": "23:00",
+    "end": "07:00"
+  },
+  "chronotype": {
+    "msf": "03:45",
+    "msf_sc": "03:34",
+    "sleep_workday_h": 8.0,
+    "sleep_freeday_h": 8.5,
+    "workdays": 5,
+    "reliability": "보통",
+    "peak_prior": {
+      "start": "09:00",
+      "end": "11:00",
+      "source": "38번 응답"
+    }
+  },
+  "replan_cap_per_day": 2,
+  "timezone": "Asia/Seoul",
+  "source": {
+    "kind": "persona",
+    "answers": "onboarding.json",
+    "answered_at": "2026-12-16"
+  }
+}
