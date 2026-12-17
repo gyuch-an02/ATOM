@@ -348,4 +348,8 @@ def handle(text: str, world: World, make_event: Callable[[str, dict[str, Any]], 
 
     if text == "지금" and poll:
         return Reply("", poll())
+    if "알림" in text and re.search(r"꺼|끄|끌|켜|켤", text):
+        # a near miss of the mute phrases must not reach the model, which could say "알겠습니다" while nothing changed
+        return Reply("알림을 어떻게 할까요?", buttons=[("atom_quiet", "오늘만 끄기", "quiet"), ("atom_nudge", "자동 알림 끄기", "off"),
+                                                 ("atom_nudge", "자동 알림 켜기", "on")])
     return None

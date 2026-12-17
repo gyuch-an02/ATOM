@@ -93,8 +93,8 @@ def last_event(messages: list[Any]) -> tuple[int, dict[str, Any] | None]:
 # ------------------------------------------------------------------ rule gates
 def run_gates(world: World, ev: dict[str, Any]) -> dict[str, Any] | None:
     t, p = ev["type"], ev.get("payload", {})
-    if t in ("user.reply", "user.decision", "user.message"):
-        return None
+    if t in ("user.reply", "user.decision", "user.message") or ev.get("by") == "user":
+        return None  # the user asked for it (a DM, a reply, 계획 / 마감 / 체크인): no rule stands between them and an answer
     if t in BOUNDARY and not p.get("held"):
         return {"decision": "silent", "gate": "boundary", "reason": "다시 볼 보류 항목 없음", "evidence_ids": [ev["id"]]}
     # 0. the user turned ATOM's own suggestions off. day.end only tidies memory, and an alarm the user set is not a suggestion.

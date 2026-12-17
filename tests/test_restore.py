@@ -134,6 +134,20 @@ def test_why_dm_context_and_scenario_commands(tmp_path):
     assert commands.handle("오늘만 알림 꺼줘", bridge.world, bridge.user_event).text.startswith("알겠어요")
 
 
+def test_what_the_user_asks_for_is_not_gated(tmp_path):
+    bridge, slack, surface = make(tmp_path)
+    w = bridge.world
+    w.set_event(ev("e06", "2026-12-21T11:30", "message.received", message_id="mail_0114"))
+    w.set_mute("quiet")
+    for title in ("초록", "서론"):
+        commands.handle(f"할 일 추가: {title} | 마감 12-22 18:00 | 60분", w, bridge.user_event)
+        plan = commands.handle("계획", w, bridge.user_event).events[0]
+        assert run_gates(w, plan) is None  # neither the mute nor the same-payload duplicate filter holds it
+        w.mark_seen(f'{plan["type"]}:{json.dumps(plan["payload"], sort_keys=True, ensure_ascii=False)}')
+    near = commands.handle("알림 좀 꺼줘", w, bridge.user_event)
+    assert near is not None and [b[1] for b in near.buttons][:2] == ["오늘만 끄기", "자동 알림 끄기"]
+
+
 def test_deadline_alert_and_checkins_from_templates(tmp_path):
     bridge, slack, surface = make(tmp_path)
     w = bridge.world

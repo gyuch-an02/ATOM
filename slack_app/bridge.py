@@ -137,7 +137,7 @@ class Bridge:
         """An event the user started from a command or button (마감 바꾸기, 체크인, 계획), at the world's time."""
         with self._lock:
             self._said += 1
-            return {"id": f"u{self._said}", "ts": self.world.now.strftime("%Y-%m-%dT%H:%M"), "type": type_, "payload": payload}
+            return {"id": f"u{self._said}", "ts": self.world.now.strftime("%Y-%m-%dT%H:%M"), "type": type_, "payload": payload, "by": "user"}
 
     def decide(self, event_id: str, decision: str, message: str = "") -> Result | None:
         """Approve or reject the gated action waiting on `event_id`. None if nothing is waiting."""

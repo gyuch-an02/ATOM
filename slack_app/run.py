@@ -114,7 +114,7 @@ def main() -> None:
             surface.refresh_home()
 
     def make_event(type_: str, payload: dict) -> dict:
-        return collector._event(world.clock(), type_, payload) if collector else bridge.user_event(type_, payload)
+        return dict(collector._event(world.clock(), type_, payload), by="user") if collector else bridge.user_event(type_, payload)
 
     def dm_say(**kwargs) -> None:
         app.client.chat_postMessage(channel=channel, **kwargs)
