@@ -9,5 +9,9 @@ __pycache__/
 .pytest_cache/
 *.egg-info/
 private/
+# a real user's profile and memories made by onboarding stay local; only the two sample personas are shared
+/data/users/*
+!/data/users/seo_jiwon/
+!/data/users/jeong_woojin/
 *.pem
 *.key

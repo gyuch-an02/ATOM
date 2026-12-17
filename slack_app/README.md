@@ -63,7 +63,7 @@ ATOM_PLAN_CALENDAR_ID=…@group.calendar.google.com
    - `python -m proactive_agent.gmail_api`를 실행해 브라우저에서 동의합니다. 권한은 읽기 전용(`gmail.readonly`) 하나이고, `private/gmail_token.json`이 생깁니다. 서버에서 돌릴 때는 PC에서 만든 토큰 파일을 서버의 `private/`로 옮깁니다.
    - `.env`에 `GMAIL_TOKEN_FILE=private/gmail_token.json`을 적습니다.
    - 동의 화면이 "테스트" 상태이면 Google이 토큰을 7일 뒤 만료시킵니다. 만료되면 위 명령을 다시 실행합니다.
-8. 성향 프로필이 없으면 먼저 만듭니다: `python -m proactive_agent.onboarding ask --user me`
+8. 성향 프로필(`data/users/<user>/profile.json`)이 없으면 `--live`로 띄웠을 때 DM에서 온보딩 질문을 하나씩 먼저 합니다. 다 답하면 프로필을 저장하고 실제 캘린더로 시작합니다. 터미널에서 하려면 `python -m proactive_agent.onboarding ask --user me`. 실제 사용자의 프로필과 기억은 git에 올라가지 않습니다.
 9. 실행합니다: `python -m slack_app.run --live --user me`
 
 ### 실시간 방식에서 ATOM이 스스로 알아채는 것

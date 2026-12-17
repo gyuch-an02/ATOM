@@ -39,6 +39,39 @@ def load_env(path: Path) -> None:
             os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
+def onboard_in_dm(user: str, log: logging.Logger) -> None:
+    """The onboarding questions (proactive_agent.onboarding.Session) one by one in the DM, then the profile is
+    written under data/users/<user>/ (ignored by git) and the live run starts. Blocks until the last answer."""
+    from slack_bolt import App
+    from slack_bolt.adapter.socket_mode import SocketModeHandler
+
+    from proactive_agent.onboarding import Session, summary_text, write_user
+
+    app = App(token=os.environ["SLACK_BOT_TOKEN"])
+    owner = os.environ["SLACK_USER_ID"]
+    channel = app.client.conversations_open(users=owner)["channel"]["id"]
+    s, done = Session(), threading.Event()
+    app.client.chat_postMessage(channel=channel, text=s.start())
+
+    @app.event("message")
+    def answer(event, say):
+        if event.get("channel_type") != "im" or event.get("user") != owner or event.get("subtype") or done.is_set():
+            return
+        reply, finished = s.answer(event.get("text") or "")
+        if not finished:
+            say(text=reply)
+            return
+        profile = write_user(s.record(user))
+        say(text=summary_text(profile) + "\n\n이제 실제 캘린더로 시작합니다. `도움말`로 할 수 있는 일을 볼 수 있어요.")
+        done.set()
+
+    handler = SocketModeHandler(app, os.environ["SLACK_APP_TOKEN"])
+    handler.connect()
+    log.info("ATOM Slack: %s 온보딩을 DM에서 진행합니다", user)
+    done.wait()
+    handler.close()
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--user", default=None, help="sample user (default: PROACTIVE_USER or seo_jiwon)")
@@ -72,6 +105,9 @@ def main() -> None:
     user = args.user or os.environ.get("PROACTIVE_USER", "seo_jiwon")
     collector = None
     if args.live:
+        from proactive_agent.onboarding import USERS
+        if not (USERS / user / "profile.json").exists():
+            onboard_in_dm(user, log)  # a real account needs the user's own profile first; asked in the DM, saved locally
         from proactive_agent.google_api import GoogleClient
         from proactive_agent.live import Collector, LiveWorld
 
