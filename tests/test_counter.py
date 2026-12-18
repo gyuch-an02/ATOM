@@ -47,6 +47,13 @@ def test_a_correction_after_the_reply_is_judged_again_but_a_plain_reminder_is_no
     assert "sent_0031" in seo.known_ids()  # the audit accepts the reply as evidence
 
 
+def test_a_correction_the_user_already_answered_stays_quiet(seo):
+    at(seo, "2026-12-21T17:00").inbox.append(CORRECTION)
+    seo.sent.append({"id": "sent_0050", "to": CORRECTION["from"], "subject": "Re: [정정] 리뷰어 수락 여부 회신 요청",
+                     "sent_at": "2026-12-21T16:50", "body": "바뀐 일정으로도 맡겠습니다."})
+    assert run_gates(seo, ev("x6", "2026-12-21T17:00", "message.received", message_id="mail_0121c"))["gate"] == "handled"
+
+
 def test_the_same_subject_for_another_project_is_a_separate_request(seo):
     other = dict(CORRECTION, id="mail_0121k", subject="[KSBMB] 리뷰어 수락 여부 회신 요청", body="KSBMB 학회 리뷰어 수락 여부를 회신해 주세요.")
     at(seo, "2026-12-21T16:30").inbox.append(other)

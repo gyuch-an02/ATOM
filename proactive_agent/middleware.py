@@ -153,7 +153,8 @@ def handled(world: World, ev: dict[str, Any]) -> dict[str, Any] | None:
             return {"decision": "silent", "gate": "handled", "reason": f"{said['ts'][11:]} DM에서 이미 했다고 말함: {said['text']}", "evidence_ids": [ev["id"], task["id"]]}
     mail = world.message(p.get("message_id", "")) if t == "message.received" else None
     sent = world.reply_to(mail) if mail else None
-    if sent and not CHANGE_RE.search(mail["subject"] + " " + mail.get("body", "")):
+    # a reply sent after this mail answered it; an earlier reply does not cover a correction that came later
+    if sent and (sent["sent_at"] >= mail["received_at"] or not CHANGE_RE.search(mail["subject"] + " " + mail.get("body", ""))):
         return {"decision": "silent", "gate": "handled", "reason": f"보낸 편지함에 {sent['sent_at'][11:]} 회신({sent['subject']})이 있음", "evidence_ids": [ev["id"], mail["id"]]}
     return None
 
