@@ -69,8 +69,8 @@ def link_actions(app, owner: str, linker, email: str | None, post, ready):
 
 
 def setup_in_dm(user: str, owner: str, linker, log: logging.Logger) -> dict:
-    """What a live run needs first, asked in the DM: the onboarding answers (saved after each one, so a restart
-    resumes), then the user's own Google Calendar and ATOM's plan calendar. Blocks until both are done."""
+    """What a live run needs first: the onboarding survey (a modal opened from the DM), then the user's own Google
+    Calendar and ATOM's plan calendar, linked in the DM. Blocks until both are done."""
     from slack_bolt import App
     from slack_bolt.adapter.socket_mode import SocketModeHandler
 
@@ -80,8 +80,7 @@ def setup_in_dm(user: str, owner: str, linker, log: logging.Logger) -> dict:
 
     app = App(token=os.environ["SLACK_BOT_TOKEN"])
     channel = app.client.conversations_open(users=owner)["channel"]["id"]
-    path = ROOT / "outputs" / "live" / user / "onboarding.json"
-    s, done, result = setup.load_session(path), threading.Event(), {}
+    done, result = threading.Event(), {}
 
     def post(text: str, buttons=()) -> None:
         app.client.chat_postMessage(channel=channel, text=text, blocks=views.card(text, list(buttons)))
@@ -97,31 +96,45 @@ def setup_in_dm(user: str, owner: str, linker, log: logging.Logger) -> dict:
     def profiled() -> bool:
         return (USERS / user / "profile.json").exists()
 
+    def ask_survey() -> None:
+        post("안녕하세요, ATOM입니다. 먼저 어떤 분인지 알아가려고 합니다. 아래 단추로 설문을 열어 주세요. 5분 정도 걸려요.",
+             [("atom_survey_open", "설문 열기", "survey")])
+
+    @app.action("atom_survey_open")
+    def survey_open(ack, body):
+        ack()
+        if body["user"]["id"] == owner and not profiled():
+            app.client.views_open(trigger_id=body["trigger_id"], view=setup.survey_view())
+
+    @app.view("atom_survey_submit")
+    def survey_submit(ack, body, view):
+        if body["user"]["id"] != owner:
+            ack()
+            return
+        s, errors = setup.survey_take(view["state"]["values"])
+        if errors:
+            ack(response_action="errors", errors=errors)
+            return
+        ack()
+        post(summary_text(write_user(s.record(user))))
+        typed("")
+
     @app.event("message")
     def answer(event, say):
         if event.get("channel_type") != "im" or event.get("user") != owner or event.get("subtype") or done.is_set():
             return
-        text = event.get("text") or ""
         if profiled():
-            typed(text)  # without an address this shows the linking guide again
-            return
-        reply, finished = s.answer(text)
-        setup.save_session(path, s)
-        if not finished:
-            say(text=reply)
-            return
-        post(summary_text(write_user(s.record(user))))
-        path.unlink()
-        typed("")
+            typed(event.get("text") or "")  # without an address this shows the linking guide again
+        else:
+            ask_survey()
 
     handler = SocketModeHandler(app, os.environ["SLACK_APP_TOKEN"])
     handler.connect()
-    log.info("ATOM Slack: %s 준비(온보딩, 캘린더 연결)를 DM에서 진행합니다", user)
+    log.info("ATOM Slack: %s 준비(설문, 캘린더 연결)를 DM에서 진행합니다", user)
     if profiled():
         typed("")
     else:
-        post(setup.resume_text(s))
-        setup.save_session(path, s)
+        ask_survey()
     done.wait()
     handler.close()
     return result

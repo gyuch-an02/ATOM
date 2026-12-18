@@ -1,4 +1,4 @@
-"""What a live run needs before it starts, done in the Slack DM: the onboarding answers, then the user's own
+"""What a live run needs before it starts, done in Slack: the onboarding survey (a modal), then the user's own
 Google Calendar (old ATOM gcal.link and transport.calendar_link, wording kept).
 
 Linking: the user shares their calendar with ATOM's service account and ATOM only reads it. To show it is theirs,
@@ -13,13 +13,12 @@ from __future__ import annotations
 import json
 import re
 import secrets
-from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote
 
-from proactive_agent.onboarding import STEPS, Session
+from proactive_agent.onboarding import FREQ5, PREF_CHOICES, STEPS, VOICE_CHOICES, Session
 
 ROOT = Path(__file__).resolve().parent.parent
 LINKS = ROOT / "private" / "links.json"
@@ -38,22 +37,68 @@ def link_request(text: str) -> bool:
     return bool(re.fullmatch(CONNECT, compact) or re.fullmatch(r"<mailto:[^|>]+\|" + MAIL + ">|" + MAIL, raw))
 
 
-# ---------------------------------------------------------------------- onboarding that survives a restart
-def load_session(path: Path) -> Session:
-    s = Session()
-    if path.exists():
-        d = json.loads(path.read_text(encoding="utf-8"))
-        s.step, s.values = d["step"], d["values"]
-    return s
+# ---------------------------------------------------------------------- onboarding survey (one modal, as old ATOM's 성향 검사)
+AGREE7 = ["전혀 그렇지 않다", "그렇지 않다", "약간 그렇지 않다", "보통이다", "약간 그렇다", "그렇다", "매우 그렇다"]
+HINT = {"freq5": "지난 한 달을 떠올려 주세요.", "pref": "이럴 때 ATOM이 어떻게 하길 바라나요?"}
 
 
-def save_session(path: Path, s: Session) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(asdict(s), ensure_ascii=False), encoding="utf-8")
+def _select(options: list[tuple[str, str]]) -> dict[str, Any]:
+    return {"type": "static_select", "action_id": "val", "placeholder": {"type": "plain_text", "text": "골라 주세요"},
+            "options": [{"text": {"type": "plain_text", "text": label[:75]}, "value": value} for label, value in options]}
 
 
-def resume_text(s: Session) -> str:
-    return s.start() if s.step < 0 else f"온보딩을 이어서 할게요. ({s.step + 1}/{len(STEPS)})\n\n{STEPS[s.step].ask}"
+def _input(block_id: str, label: str, element: dict[str, Any], hint: str = "", optional: bool = False) -> dict[str, Any]:
+    b = {"type": "input", "block_id": block_id, "optional": optional, "label": {"type": "plain_text", "text": label[:2000]}, "element": element}
+    return dict(b, hint={"type": "plain_text", "text": hint}) if hint else b
+
+
+def survey_view() -> dict[str, Any]:
+    """Every onboarding step (proactive_agent.onboarding.STEPS) as one Slack modal."""
+    blocks: list[dict[str, Any]] = [{"type": "context", "elements": [{"type": "plain_text", "text":
+        "5분 정도 걸려요. 정답은 없고, 평소 모습에 가까운 쪽을 골라 주세요. 결과는 출발점일 뿐이에요. 중간에 닫으면 처음부터 다시 해야 해요."}]}]
+    for st in STEPS:
+        it = st.item
+        if it is None:
+            text = {"type": "plain_text_input", "action_id": "val", "max_length": 200}
+            blocks.append(_input(st.key, st.ask, text))
+        elif it.kind == "agree7":
+            blocks.append(_input(st.key, it.text, _select([(f"{i} {s}", str(i)) for i, s in enumerate(AGREE7, 1)])))
+        elif it.kind == "freq5":
+            blocks.append(_input(st.key, it.text, _select([(s, str(i)) for i, s in enumerate(FREQ5, 1)]), HINT["freq5"]))
+        elif it.kind in ("pref", "voice"):
+            choices = PREF_CHOICES if it.kind == "pref" else VOICE_CHOICES
+            blocks.append(_input(st.key, it.text, _select([(s, str(i)) for i, (_, s) in enumerate(choices, 1)]), HINT.get(it.kind, "")))
+        elif it.kind == "sleep":
+            for suffix, what in (("", "잠드는 시각"), ("_wake", "일어나는 시각")):
+                blocks.append(_input(st.key + suffix, f"{it.text} {what}", {"type": "timepicker", "action_id": "val"}))
+        elif it.kind == "workdays":
+            blocks.append(_input(st.key, it.text, _select([(f"{n}일", str(n)) for n in range(8)])))
+        elif it.kind == "yesno":
+            blocks.append(_input(st.key, it.text, _select([("예", "1"), ("아니오", "2")])))
+        else:  # peak: a two-hour window, may be left empty
+            blocks.append(_input(st.key, it.text, _select([(f"{h:02d}:00-{h + 2:02d}:00", f"{h:02d}:00 {h + 2:02d}:00") for h in range(6, 22)]),
+                                 "잘 모르겠으면 비워 두세요.", optional=True))
+    return {"type": "modal", "callback_id": "atom_survey_submit", "title": {"type": "plain_text", "text": "ATOM 시작 설문"},
+            "submit": {"type": "plain_text", "text": "결과 보기"}, "close": {"type": "plain_text", "text": "나중에"}, "blocks": blocks}
+
+
+def survey_take(values: dict[str, Any]) -> tuple[Session, dict[str, str]]:
+    """Slack view_submission state.values -> a finished Session, or the errors to show next to the fields.
+    Each answer goes through the same parser as the chat onboarding, so both make the same record."""
+    def got(block_id: str) -> str:
+        v = (values.get(block_id) or {}).get("val") or {}
+        return v.get("value") or (v.get("selected_option") or {}).get("value") or v.get("selected_time") or ""
+
+    s, errors = Session(step=len(STEPS)), {}
+    for st in STEPS:
+        kind = st.item.kind if st.item else ""
+        raw = f"{got(st.key)} {got(st.key + '_wake')}" if kind == "sleep" else got(st.key) or ("건너뛰기" if kind == "peak" else "")
+        ok, v = st.parse(raw)
+        if ok:
+            s.values[st.key] = v
+        else:
+            errors[st.key] = v
+    return s, errors
 
 
 # ---------------------------------------------------------------------- calendar linking

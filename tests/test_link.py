@@ -2,7 +2,6 @@
 
 from datetime import datetime, timedelta
 
-from proactive_agent.onboarding import STEPS
 from slack_app import setup
 
 NOW = datetime(2026, 12, 18, 10, 0, tzinfo=setup.KST)
@@ -109,12 +108,41 @@ def test_plan_calendar_made_once_and_shared_with_the_user(tmp_path):
     assert (tmp_path / "links.json").stat().st_mode & 0o777 == 0o600
 
 
-def test_onboarding_resumes_after_a_restart(tmp_path):
-    path = tmp_path / "onboarding.json"
-    s = setup.load_session(path)
-    assert STEPS[0].ask in setup.resume_text(s)
-    s.answer("안규찬")
-    setup.save_session(path, s)
-    again = setup.load_session(path)
-    assert again.step == s.step == 1 and again.values == s.values
-    assert f"(2/{len(STEPS)})" in setup.resume_text(again) and STEPS[1].ask in setup.resume_text(again)
+def test_survey_modal_gives_the_same_record_as_the_chat(tmp_path):
+    import json
+
+    from proactive_agent.onboarding import ITEMS, PREF_CHOICES, USERS, VOICE_CHOICES, write_user
+
+    view = setup.survey_view()
+    assert len(view["blocks"]) <= 100 and len(view["title"]["text"]) <= 24
+    for b in view["blocks"]:
+        for o in b.get("element", {}).get("options", []):
+            assert len(o["text"]["text"]) <= 75 and o["value"]
+    rec = json.loads((USERS / "seo_jiwon" / "onboarding.json").read_text(encoding="utf-8"))
+    kinds = {str(it.no): it.kind for it in ITEMS}
+
+    def pick(v):
+        return {"val": {"selected_option": {"value": v}}}
+
+    state = {k: {"val": {"value": rec[k]}} for k in ("name", "role", "goal")}
+    for k, a in rec["answers"].items():
+        if kinds[k] == "sleep":
+            state[k], state[k + "_wake"] = {"val": {"selected_time": a["sleep"]}}, {"val": {"selected_time": a["wake"]}}
+        elif kinds[k] in ("pref", "voice"):
+            keys = [c for c, _ in (PREF_CHOICES if kinds[k] == "pref" else VOICE_CHOICES)]
+            state[k] = pick(str(keys.index(a) + 1))
+        elif kinds[k] == "yesno":
+            state[k] = pick("1" if a else "2")
+        elif kinds[k] == "peak":
+            state[k] = pick(f"{a['start']} {a['end']}")
+        else:
+            state[k] = pick(str(a))
+    s, errors = setup.survey_take(state)
+    assert errors == {} and s.done
+    assert s.record("me")["answers"] == rec["answers"]
+    assert write_user(s.record("me"), tmp_path)["dims"] == json.loads((USERS / "seo_jiwon" / "profile.json").read_text(encoding="utf-8"))["dims"]
+
+    del state["38"]  # the peak window may be left empty
+    assert setup.survey_take(state)[0].values["38"] is None
+    state["34_wake"] = {"val": {"selected_time": "23:10"}}  # 20 minutes of sleep
+    assert "34" in setup.survey_take(state)[1]
