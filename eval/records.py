@@ -24,8 +24,8 @@ CASES = [
     ("04-hold-and-release", "보류: 랩 미팅 중 온 메일을 미루고, 미팅이 끝나자 한 번 전함", [("seo_jiwon", "e06b"), ("seo_jiwon", "e06c")]),
     ("05-silent-by-rule", "침묵(규칙): 보낸 편지함에 이미 회신이 있는 재요청, 새 id로 다시 온 같은 메일", [("seo_jiwon", "e08b"), ("seo_jiwon", "e10b")]),
     ("06-silent-by-judgment", "침묵(판단): 내 일이 아닌 학과 안내, 같은 정체에 개입 반발이 높은 사용자", [("seo_jiwon", "e10c"), ("jeong_woojin", "e04")]),
-    ("08-correction-after-reply", "다시 판단: 이미 회신한 스레드의 단순 재촉은 침묵하고, 마감이 바뀐 정정 메일은 다시 판단해 알림", [("seo_jiwon", "e08b"), ("seo_jiwon", "e08c")]),
     ("07-personal-time", "개인 시간: 가족 저녁 중 온 업무 메일은 업무 시작까지 미루고, 개인 메일함 연락은 일로 만들지 않음", [("seo_jiwon", "e09a"), ("seo_jiwon", "e10a"), ("seo_jiwon", "e10d")]),
+    ("08-correction-after-reply", "다시 판단: 이미 회신한 스레드의 단순 재촉은 침묵하고, 마감이 바뀐 정정 메일은 다시 판단해 알림", [("seo_jiwon", "e08b"), ("seo_jiwon", "e08c")]),
 ]
 
 WORD = {"act": "말함(act)", "silent": "침묵(silent)", "hold": "보류(hold)", "ask": "질문(ask)", "skip": "건너뜀(skip)"}

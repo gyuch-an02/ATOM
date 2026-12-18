@@ -132,7 +132,8 @@ def make_tools(world: World) -> list[StructuredTool]:
         # far as the user's words reached: this one mail, today, a few hours, this kind of mail, or always
         rejected = [r for r in world.final_log().values() if r.get("approval") == "rejected" and f"출처: {r['event_id']} 승인 거절" in prefs
                     and ("send_email" in r.get("gated", []) or r.get("event_type") == "message.received") and _reaches(r, m)]
-        draft_allowed = "답장은 직접" not in prefs and not any("send_email" in r.get("gated", []) for r in rejected)
+        said = [l for l in prefs.splitlines() if "답장은 직접" in l and "승인 거절" not in l]  # a rejection line reaches only as far as its scope
+        draft_allowed = not said and not any("send_email" in r.get("gated", []) for r in rejected)
         recent = [r for r in rejected if world.now - parse_ts(r["ts"]) <= timedelta(hours=48)]
         sent = world.reply_to(m)  # only a follow-up that changes something gets here past an earlier reply
         re_score = world.profile["dims"]["reactance"]

@@ -208,6 +208,17 @@ def test_reminder_for_a_finished_task_is_silenced_by_rereading(tmp_path):
     assert (r.decision, r.gate) == ("silent", "reread")
 
 
+def test_undo_takes_the_plan_out_of_google_and_puts_back_what_it_replaced(tmp_path):
+    g, w, set_time = make(tmp_path)
+    g.cals["plan"] = [dict(pevent("old_next", "2026-12-21", "10:00", "11:00", "옛 배치"), private={"agent": "proactive", "plan_id": "plan_0"})]
+    w.write_day_plan("2026-12-21", [{"start": "10:00", "end": "12:00", "title": "3장", "cell": "창의", "task_id": "t_1"}], "plan_x")
+    assert [e["title"] for e in g.cals["plan"]] == ["3장"]
+    set_time("09:00")
+    assert w.undo_day_plan("plan_x") == 1
+    assert [(e["start"], e["title"], e["private"].get("plan_id")) for e in g.cals["plan"]] == [("10:00", "옛 배치", "plan_0")]
+    assert w.undo_day_plan("plan_x") is None  # a second press changes nothing
+
+
 def test_day_plan_goes_to_google_only_after_approval(tmp_path):
     g, w, set_time = make(tmp_path, "2026-12-21T08:31")
     w.add_task("학위논문 3장 초안", "2026-12-31T18:00", 240, importance=0.9)

@@ -10,7 +10,7 @@ import pytest
 
 from proactive_agent.middleware import drop_handled, run_gates
 from proactive_agent.scoring import stall_risk
-from proactive_agent.world import World, rejection_scope
+from proactive_agent.world import World, parse_ts, rejection_scope
 from tests.test_port import at, ev, tool
 from tests.test_slack import EVENTS, make, play
 
@@ -118,6 +118,21 @@ def test_the_audit_keeps_the_reach_and_the_card_says_it(tmp_path):
     assert rec["rejection_scope"] == "event" and rec["rejected_category"] == "admin"
     assert "범위: 이번 건에만" in (bridge.world.memories_dir / "preferences.md").read_text(encoding="utf-8")
     assert "(이번 건에만 적용)" in slack.updates[-1]["text"]
+
+
+@pytest.mark.parametrize("reason,inside,after", [("지금은 바빠요", "2026-12-21T13:30", "2026-12-21T15:00"),
+                                                 ("오늘은 답장을 직접 쓸게요", "2026-12-21T15:00", "2026-12-22T09:10")])
+def test_a_time_limited_rejection_written_by_the_audit_expires(tmp_path, reason, inside, after):
+    bridge, slack, surface = make(tmp_path)
+    play(surface, "e05")
+    surface.on_event(EVENTS["e06"])
+    surface.on_reject("e06", reason)
+    w = bridge.world
+    assert w.final_log()["e06"]["rejection_until"]
+    w.now = parse_ts(inside)
+    assert classify(w, "mail_0118")["draft_reply_allowed"] is False
+    w.now = parse_ts(after)
+    assert classify(w, "mail_0118")["draft_reply_allowed"] is True
 
 
 def test_a_plan_approved_after_the_calendar_changed_skips_the_clashing_block(seo):
