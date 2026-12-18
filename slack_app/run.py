@@ -120,6 +120,8 @@ def setup_in_dm(user: str, owner: str, linker, log: logging.Logger) -> dict:
             post(setup.COPY["done"] + "\n\n" + summary_text(write_user(out.record(user))))
             typed("")
 
+    app.event("app_home_opened")(lambda: None)  # the Home tab fills in once the run starts
+
     @app.event("message")
     def answer(event, say):
         if event.get("channel_type") != "im" or event.get("user") != owner or event.get("subtype") or done.is_set():
