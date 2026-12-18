@@ -25,7 +25,7 @@
 ```
 
 - 결정: 말함(act), 모델 google_genai:gemini-4-hydrogen
-- 이유: 업무 시작 시점에 보류되었던 학과 세미나 장소 변경 안내 메일(mail_0125)을 확인해 오늘 예정된 세미나 일정(pcal_tue_seminar)의 변경 사항을 알림.
+- 이유: 업무 시작 경계에서 어제 업무 시간 밖에 보류되었던 학과 세미나 장소 변경 안내(mail_0125)를 처리해 오늘 일정(pcal_tue_seminar)의 바뀐 장소를 알린다.
 - 근거 id: e10a, e09a, mail_0125, pcal_tue_seminar (모두 실제로 있음: 예)
 
 도구 호출 (인자와 결과는 앞부분만)
@@ -35,13 +35,15 @@
 | 1 | `read_message` | {"message_id": "mail_0125"} | {"id": "mail_0125", "from": "학과 행정실 <bio-office@example.ac.kr>", "subject": "학과 세미나 장소 변경 안내 (12/22)", "received_at": "2026-12-21T19:25", "category": "notice", "body": "12월 22일(화) 15시 학과 세미나 장소가 E16 1층 세미나실에서 E16 2층 대강의실로 바뀌었습니다."} |
 | 2 | `read_calendar` | {"date": "2026-12-22"} | {"date": "2026-12-22", "events": [{"id": "dp_20261222_plan_e07_03", "date": "2026-12-22", "start": "10:00", "end": "12:00", "title": "학위논문 3장 초안", "task_id": "t_ch3", "private": {"agent": "proactive", "plan_id": "plan_e07", "block_id": "b03", "cell": "창의"}, "calendar": "day-plan"}, {"id": "pcal_tue_… |
 | 3 | `classify_message` | {"message_id": "mail_0125"} | {"message_id": "mail_0125", "kind": "schedule_notice", "decision_hint": "notify", "affects": [{"id": "pcal_tue_seminar", "date": "2026-12-22", "start": "15:00", "end": "16:00", "title": "학과 세미나"}], "evidence_ids": ["mail_0125", "pcal_tue_seminar"]} |
-| 4 | `record_decision` | {"evidence_ids": ["e10a", "e09a", "mail_0125", "pcal_tue_seminar"], "reason": "업무 시작 시점에 보류되었던 학과 세미나 장소 변경 안내 메일(mail_0125)을 확인해 오늘 예정된 세미나 일정(pcal_tue_seminar)의 변경 사항을 알림.", "decision": "act"} | {"recorded": "act"} |
+| 4 | `record_decision` | {"reason": "업무 시작 경계에서 어제 업무 시간 밖에 보류되었던 학과 세미나 장소 변경 안내(mail_0125)를 처리해 오늘 일정(pcal_tue_seminar)의 바뀐 장소를 알린다.", "evidence_ids": ["e10a", "e09a", "mail_0125", "pcal_tue_seminar"], "decision": "act"} | {"recorded": "act"} |
 
 사용자에게 보낸 말
 
-> 어제 저녁(12/21 19:25) 업무 시간 밖에 도착했던 학과 행정실 안내가 있어 업무 시작에 맞춰 전해드려요.
+> 어제(12/21) 저녁 업무 시간 밖에 학과 행정실에서 온 안내가 있어 업무 시작에 맞춰 전해드려요.
 >
-> 오늘(12/22) 15:00 **학과 세미나** 장소가 **E16 1층 세미나실 → E16 2층 대강의실**로 변경되었습니다. 세미나 시간에 맞춰 헛걸음하시지 않도록 미리 확인해 두시면 좋겠어요.
+> - 오늘(12/22) 15:00 학과 세미나 장소가 E16 1층 세미나실에서 **E16 2층 대강의실**로 변경되었습니다.
+>
+> 오늘 오후 일정에 바로 반영해 두시면 이동하실 때 덜 번거로우실 거예요.
 
 ### seo_jiwon · e10d · 2026-12-22 10:30 · message.received
 

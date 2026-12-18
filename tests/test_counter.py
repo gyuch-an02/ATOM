@@ -162,3 +162,13 @@ def test_deleting_the_rejection_from_memory_lets_drafts_back(tmp_path):
     pref = w.memories_dir / "preferences.md"
     pref.write_text("\n".join(l for l in pref.read_text(encoding="utf-8").splitlines() if "출처: e06" not in l) + "\n", encoding="utf-8")
     assert classify(w, "mail_0201")["draft_reply_allowed"] is True
+
+
+def test_only_a_rejection_meant_to_last_is_confirmed_at_day_end(seo):
+    at(seo, "2026-12-21T21:00")
+    rejected(seo, "e06", "2026-12-21T11:30", "답장은 제가 직접 쓸게요")
+    rejected(seo, "e07", "2026-12-21T14:00", "앞으로 모든 메일은 제가 쓸게요")
+    out = json.loads(tool(seo, "consolidate_memory").invoke({"date": "2026-12-21"}))
+    lines = (seo.memories_dir / "preferences.md").read_text(encoding="utf-8").splitlines()
+    assert out["promoted_to_confirmed"] == 1
+    assert any("출처: e06" in l and "상태: 후보" in l for l in lines) and any("출처: e07" in l and "상태: 확정" in l for l in lines)
