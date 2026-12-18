@@ -97,8 +97,7 @@ def setup_in_dm(user: str, owner: str, linker, log: logging.Logger) -> dict:
         return (USERS / user / "profile.json").exists()
 
     def ask_survey() -> None:
-        post("안녕하세요, ATOM입니다. 먼저 어떤 분인지 알아가려고 합니다. 아래 단추로 설문을 열어 주세요. 5분 정도 걸려요.",
-             [("atom_survey_open", "설문 열기", "survey")])
+        post(setup.COPY["dm_intro"], [("atom_survey_open", setup.COPY["dm_button"], "survey")])
 
     @app.action("atom_survey_open")
     def survey_open(ack, body):
@@ -111,13 +110,15 @@ def setup_in_dm(user: str, owner: str, linker, log: logging.Logger) -> dict:
         if body["user"]["id"] != owner:
             ack()
             return
-        s, errors = setup.survey_take(view["state"]["values"])
-        if errors:
-            ack(response_action="errors", errors=errors)
-            return
-        ack()
-        post(summary_text(write_user(s.record(user))))
-        typed("")
+        kind, out = setup.survey_step(view["state"]["values"], view["private_metadata"])
+        if kind == "errors":
+            ack(response_action="errors", errors=out)
+        elif kind == "next":
+            ack(response_action="update", view=out)
+        else:
+            ack()
+            post(setup.COPY["done"] + "\n\n" + summary_text(write_user(out.record(user))))
+            typed("")
 
     @app.event("message")
     def answer(event, say):

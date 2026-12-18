@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote
 
-from proactive_agent.onboarding import FREQ5, PREF_CHOICES, STEPS, VOICE_CHOICES, Session
+from proactive_agent.onboarding import STEPS, Session
 
 ROOT = Path(__file__).resolve().parent.parent
 LINKS = ROOT / "private" / "links.json"
@@ -37,68 +37,92 @@ def link_request(text: str) -> bool:
     return bool(re.fullmatch(CONNECT, compact) or re.fullmatch(r"<mailto:[^|>]+\|" + MAIL + ">|" + MAIL, raw))
 
 
-# ---------------------------------------------------------------------- onboarding survey (one modal, as old ATOM's 성향 검사)
-AGREE7 = ["전혀 그렇지 않다", "그렇지 않다", "약간 그렇지 않다", "보통이다", "약간 그렇다", "그렇다", "매우 그렇다"]
-HINT = {"freq5": "지난 한 달을 떠올려 주세요.", "pref": "이럴 때 ATOM이 어떻게 하길 바라나요?"}
+# ---------------------------------------------------------------------- onboarding survey (modal pages, as old ATOM's 성향 검사)
+COPY = json.loads((Path(__file__).with_name("survey_ko.json")).read_text(encoding="utf-8"))  # wording drafted with Gemini, edited by hand
+STEP = {st.key: st for st in STEPS}
 
 
-def _select(options: list[tuple[str, str]]) -> dict[str, Any]:
-    return {"type": "static_select", "action_id": "val", "placeholder": {"type": "plain_text", "text": "골라 주세요"},
-            "options": [{"text": {"type": "plain_text", "text": label[:75]}, "value": value} for label, value in options]}
+def _plain(text: str) -> dict[str, Any]:
+    return {"type": "plain_text", "text": text}
 
 
 def _input(block_id: str, label: str, element: dict[str, Any], hint: str = "", optional: bool = False) -> dict[str, Any]:
-    b = {"type": "input", "block_id": block_id, "optional": optional, "label": {"type": "plain_text", "text": label[:2000]}, "element": element}
-    return dict(b, hint={"type": "plain_text", "text": hint}) if hint else b
+    b = {"type": "input", "block_id": block_id, "optional": optional, "label": _plain(label[:2000]), "element": element}
+    return dict(b, hint=_plain(hint)) if hint else b
 
 
-def survey_view() -> dict[str, Any]:
-    """Every onboarding step (proactive_agent.onboarding.STEPS) as one Slack modal."""
-    blocks: list[dict[str, Any]] = [{"type": "context", "elements": [{"type": "plain_text", "text":
-        "5분 정도 걸려요. 정답은 없고, 평소 모습에 가까운 쪽을 골라 주세요. 결과는 출발점일 뿐이에요. 중간에 닫으면 처음부터 다시 해야 해요."}]}]
-    for st in STEPS:
-        it = st.item
-        if it is None:
-            text = {"type": "plain_text_input", "action_id": "val", "max_length": 200}
-            blocks.append(_input(st.key, st.ask, text))
-        elif it.kind == "agree7":
-            blocks.append(_input(st.key, it.text, _select([(f"{i} {s}", str(i)) for i, s in enumerate(AGREE7, 1)])))
-        elif it.kind == "freq5":
-            blocks.append(_input(st.key, it.text, _select([(s, str(i)) for i, s in enumerate(FREQ5, 1)]), HINT["freq5"]))
-        elif it.kind in ("pref", "voice"):
-            choices = PREF_CHOICES if it.kind == "pref" else VOICE_CHOICES
-            blocks.append(_input(st.key, it.text, _select([(s, str(i)) for i, (_, s) in enumerate(choices, 1)]), HINT.get(it.kind, "")))
-        elif it.kind == "sleep":
-            for suffix, what in (("", "잠드는 시각"), ("_wake", "일어나는 시각")):
-                blocks.append(_input(st.key + suffix, f"{it.text} {what}", {"type": "timepicker", "action_id": "val"}))
-        elif it.kind == "workdays":
-            blocks.append(_input(st.key, it.text, _select([(f"{n}일", str(n)) for n in range(8)])))
-        elif it.kind == "yesno":
-            blocks.append(_input(st.key, it.text, _select([("예", "1"), ("아니오", "2")])))
-        else:  # peak: a two-hour window, may be left empty
-            blocks.append(_input(st.key, it.text, _select([(f"{h:02d}:00-{h + 2:02d}:00", f"{h:02d}:00 {h + 2:02d}:00") for h in range(6, 22)]),
-                                 "잘 모르겠으면 비워 두세요.", optional=True))
-    return {"type": "modal", "callback_id": "atom_survey_submit", "title": {"type": "plain_text", "text": "ATOM 시작 설문"},
-            "submit": {"type": "plain_text", "text": "결과 보기"}, "close": {"type": "plain_text", "text": "나중에"}, "blocks": blocks}
+def _select(options: list[tuple[str, str]]) -> dict[str, Any]:
+    return {"type": "static_select", "action_id": "val", "placeholder": _plain(COPY["select_placeholder"]),
+            "options": [{"text": _plain(label[:75]), "value": value} for label, value in options]}
 
 
-def survey_take(values: dict[str, Any]) -> tuple[Session, dict[str, str]]:
-    """Slack view_submission state.values -> a finished Session, or the errors to show next to the fields.
+def _fields(key: str) -> list[dict[str, Any]]:
+    """The input blocks for one onboarding step."""
+    it = STEP[key].item
+    if it is None:
+        f = COPY["fields"][key]
+        return [_input(key, f["label"], {"type": "plain_text_input", "action_id": "val", "max_length": 100, "placeholder": _plain(f["placeholder"])})]
+    c = COPY["items"][key]
+    if it.kind == "sleep":
+        clock = {"type": "timepicker", "action_id": "val", "placeholder": _plain(COPY["time_placeholder"])}
+        return [{"type": "section", "text": {"type": "mrkdwn", "text": f"*{c['label']}*"}},
+                _input(key, c["sleep_label"], clock), _input(key + "_wake", c["wake_label"], clock)]
+    if it.kind in COPY["options"]:
+        options = [(s, str(i)) for i, s in enumerate(COPY["options"][it.kind], 1)]
+    elif it.kind == "workdays":
+        options = [(f"{n}일", str(n)) for n in range(8)]
+    else:  # peak: a two-hour window, may be left empty
+        options = [(f"{h:02d}:00-{h + 2:02d}:00", f"{h:02d}:00 {h + 2:02d}:00") for h in range(6, 22)]
+    return [_input(key, c["label"], _select(options), c.get("hint", ""), optional=it.optional)]
+
+
+def _keys(page: int) -> list[str]:
+    return [str(k) for g in COPY["pages"][page]["groups"] for k in g["items"]]
+
+
+def survey_view(page: int = 0, raw: dict[str, str] | None = None) -> dict[str, Any]:
+    """One page of the onboarding survey. Answers from earlier pages ride along in private_metadata."""
+    p = COPY["pages"][page]
+    blocks: list[dict[str, Any]] = [{"type": "section", "text": {"type": "mrkdwn", "text": p["intro"]}}]
+    for g in p["groups"]:
+        blocks += [{"type": "header", "text": _plain(g["header"])}, {"type": "context", "elements": [{"type": "mrkdwn", "text": g["note"]}]}]
+        for key in map(str, g["items"]):
+            blocks += _fields(key)
+    return {"type": "modal", "callback_id": "atom_survey_submit", "title": _plain(p["title"]), "submit": _plain(p["submit"]),
+            "close": _plain(COPY["close"]), "private_metadata": json.dumps({"page": page, "raw": raw or {}}, ensure_ascii=False),
+            "blocks": blocks}
+
+
+def survey_take(raw: dict[str, str]) -> tuple[Session, dict[str, str]]:
+    """Answers as the chat would have typed them -> a finished Session, or the errors by block id.
     Each answer goes through the same parser as the chat onboarding, so both make the same record."""
-    def got(block_id: str) -> str:
-        v = (values.get(block_id) or {}).get("val") or {}
-        return v.get("value") or (v.get("selected_option") or {}).get("value") or v.get("selected_time") or ""
-
     s, errors = Session(step=len(STEPS)), {}
     for st in STEPS:
         kind = st.item.kind if st.item else ""
-        raw = f"{got(st.key)} {got(st.key + '_wake')}" if kind == "sleep" else got(st.key) or ("건너뛰기" if kind == "peak" else "")
-        ok, v = st.parse(raw)
+        text = f"{raw.get(st.key, '')} {raw.get(st.key + '_wake', '')}" if kind == "sleep" else raw.get(st.key) or ("건너뛰기" if kind == "peak" else "")
+        ok, v = st.parse(text)
         if ok:
             s.values[st.key] = v
         else:
             errors[st.key] = v
     return s, errors
+
+
+def survey_step(values: dict[str, Any], metadata: str) -> tuple[str, Any]:
+    """A page was submitted: ("errors", {block: message}), ("next", the next page) or ("done", the finished Session)."""
+    def got(v: dict[str, Any]) -> str:
+        v = v.get("val") or {}
+        return v.get("value") or (v.get("selected_option") or {}).get("value") or v.get("selected_time") or ""
+
+    meta = json.loads(metadata)
+    page, raw = meta["page"], {**meta["raw"], **{b: got(v) for b, v in values.items()}}
+    s, errors = survey_take(raw)
+    errors = {k: v for k, v in errors.items() if k in _keys(page)}
+    if errors:
+        return "errors", errors
+    if page + 1 < len(COPY["pages"]):
+        return "next", survey_view(page + 1, raw)
+    return "done", s
 
 
 # ---------------------------------------------------------------------- calendar linking
