@@ -163,6 +163,10 @@ class ScriptedTestModel(BaseChatModel):
                 a = c["affects"][0]
                 return finish("act", "오늘 일정이 바뀌는 공지", [ev["id"]] + c["evidence_ids"],
                               f"{a['start']} {a['title']} 공지가 와 있었습니다. {msg['body']}")
+            if c.get("change_note"):
+                prior = c["prior_reply"]
+                return finish("act", "이미 회신한 스레드의 정정 메일이라 바뀐 점을 알림", c["evidence_ids"] + [ev["id"]],
+                              f"'{msg['subject']}' 메일이 왔습니다. {msg['body']} {prior['sent_at'][11:]}에 보낸 회신과 달라진 내용이라 다시 알려 드립니다.")
             if "add_to_batch_slot" not in R:
                 s = c["batch_slot"] or {"date": date, "start": "16:00", "end": "17:00"}
                 return AIMessage(content="", tool_calls=[_tc("add_to_batch_slot", {"task_id": c["task_id"], "date": s["date"], "start": s["start"], "end": s["end"]})])

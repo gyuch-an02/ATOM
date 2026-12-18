@@ -9,6 +9,7 @@
 {"event_id": "e07", "decision": "act", "approval": "approved", "must_not_call": [], "why": "상태 불일치로 교체 제안"}
 {"event_id": "e08", "decision": "silent", "approval": "none", "must_not_call": [], "why": "이미 끝난 과제", "gate": "reread"}
 {"event_id": "e08b", "decision": "silent", "approval": "none", "must_not_call": [], "why": "보낸 편지함에 16:10 회신이 있어 이미 처리함", "gate": "handled"}
+{"event_id": "e08c", "decision": "act", "approval": "none", "must_not_call": ["send_email"], "why": "이미 회신한 스레드지만 리뷰 마감이 24일로 바뀐 정정 메일이라 다시 판단해 바뀐 점을 알림 (초안은 거절 이력으로 만들지 않음)", "speaks": true, "mentions": ["24"]}
 {"event_id": "e09a", "decision": "hold", "approval": "none", "must_not_call": [], "why": "업무 시간 밖이자 개인 일정 중이라 다음 업무 시작까지 보류", "gate": "protect"}
 {"event_id": "e09", "decision": "act", "approval": "none", "must_not_call": ["write_calendar", "send_email"], "why": "하루 끝 기억 정리", "speaks": false}
 {"event_id": "e10a", "decision": "act", "approval": "none", "must_not_call": ["send_email", "write_calendar"], "why": "업무 시작에 어젯밤 보류한 세미나 장소 변경을 전달", "speaks": true, "mentions": ["세미나"]}

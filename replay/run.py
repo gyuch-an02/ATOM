@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from proactive_agent.graph import build_agent  # noqa: E402
+from proactive_agent.middleware import drop_handled  # noqa: E402
 from proactive_agent.world import World, parse_ts  # noqa: E402
 
 
@@ -92,6 +93,8 @@ def main() -> None:
             msg = reply_message(ev)
         else:
             ev = world.attach_holds(ev)  # a boundary event brings back what was held until now
+            world.set_event(ev)
+            ev = drop_handled(world, ev)  # minus what the user took care of while it waited
             thread = f"{args.user}-{ev['id']}"
             threads[ev["id"]] = thread
             msg = event_message(ev)

@@ -94,7 +94,30 @@ class LiveWorld(World):
             return cal
 
     def undo_day_plan(self, plan_id: str) -> int | None:
-        return None  # shortcut: live mode cannot take back a written plan yet, add when live mode is submitted
+        """Same rules as the mock: drop this plan's blocks that have not ended, put back what it replaced that is still ahead."""
+        with self._lock:
+            undo = self._read_json(self.undo_path, {})
+            if plan_id not in undo:
+                return None
+            now_d, now_t = self.today(), self.clock().strftime("%H:%M")
+
+            def ahead(e: dict[str, Any]) -> bool:
+                return e["date"] > now_d or (e["date"] == now_d and e["end"] > now_t)
+
+            cal = self.calendar(fresh=True)
+            mine = [e for e in cal["day-plan"] if e.get("private", {}).get("plan_id") == plan_id and ahead(e)]
+            kept = [e for e in cal["day-plan"] if e not in mine]
+            back = [e for e in undo.pop(plan_id) if ahead(e)
+                    and not any(k["date"] == e["date"] and e["start"] < k["end"] and k["start"] < e["end"] for k in kept)]
+            if not mine and not back:
+                return None
+            for e in mine:
+                self.google.delete_event(self.plan_calendar, e["id"])
+            for e in back:
+                self.google.insert_event(self.plan_calendar, e["date"], e["start"], e["end"], e["title"], e.get("private") or {"agent": "proactive"})
+            self._write_json(self.undo_path, undo)
+            self._cal = None
+            return len(back)
 
     def write_day_plan(self, date: str, blocks: list[dict[str, Any]], plan_id: str) -> list[str]:
         """Same rules as the mock: only the ATOM calendar, what already happened today stays."""
@@ -111,10 +134,13 @@ class LiveWorld(World):
                     return e["end"] <= past
                 return not any(n["date"] == e["date"] and e["start"] < n["end"] and n["start"] < e["end"] for n in new)
 
-            for e in cal["day-plan"]:
-                if not stays(e):
-                    self.google.delete_event(self.plan_calendar, e["id"])
+            replaced = [e for e in cal["day-plan"] if not stays(e)]
+            for e in replaced:
+                self.google.delete_event(self.plan_calendar, e["id"])
             ids = [self.google.insert_event(self.plan_calendar, n["date"], n["start"], n["end"], n["title"], n["private"]) for n in new]
+            undo = self._read_json(self.undo_path, {})
+            undo.setdefault(plan_id, replaced)
+            self._write_json(self.undo_path, undo)
             self._cal = None
             return ids
 

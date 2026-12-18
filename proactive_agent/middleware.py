@@ -21,16 +21,11 @@ from langchain.agents.middleware import AgentMiddleware, AgentState, hook_config
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from .tools import GATED
-from .world import BOUNDARY, World, content_key, hm_to_min, parse_ts, shares, terms
+from .world import BOUNDARY, CHANGE_RE, World, content_key, hm_to_min, rejection_scope
 
 EVENT_RE = re.compile(r"\[event\]\s*(\{.*\})", re.S)
 TIMESTAMP_ONLY = {"synced_at", "etag", "updated"}
 NOT_INTERRUPTING = ("day.start", "day.end") + BOUNDARY  # scheduled by the agent itself or re-judging held items
-def _addr(s: str) -> str:
-    m = re.search(r"<([^>]+)>", s)
-    return (m.group(1) if m else s).strip().lower()
-
-
 def _next_at(world: World, hm: str) -> str:
     """The next time the clock reads hm, today or tomorrow."""
     day = world.now if hm_to_min(world.now.strftime("%H:%M")) < hm_to_min(hm) else world.now + timedelta(days=1)
@@ -124,18 +119,9 @@ def run_gates(world: World, ev: dict[str, Any]) -> dict[str, Any] | None:
     if mail and mail.get("mailbox") == "personal":
         return {"decision": "silent", "gate": "scope", "reason": "개인 메일함으로 온 개인 연락, 업무로 만들지 않음", "evidence_ids": [ev["id"], mail["id"]]}
     # 3. re-read the source: already handled (task done, a reply in the sent box, said so in the DM)
-    if t == "reminder.due":
-        task = world.task(p.get("task_id", ""))
-        if task and task["status"] == "done":
-            return {"decision": "silent", "gate": "reread", "reason": f"원본을 다시 읽으니 이미 끝난 과제({task['done_at']})", "evidence_ids": [ev["id"], task["id"]]}
-        said = world.said_done(task) if task else None
-        if said:
-            return {"decision": "silent", "gate": "handled", "reason": f"{said['ts'][11:]} DM에서 이미 했다고 말함: {said['text']}", "evidence_ids": [ev["id"], task["id"]]}
-    if mail:
-        sent = next((s for s in reversed(world.sent_mail()) if _addr(s["to"]) == _addr(mail["from"])
-                     and world.now - parse_ts(s["sent_at"]) <= timedelta(days=7) and shares(terms(mail["subject"]), s["subject"])), None)
-        if sent:
-            return {"decision": "silent", "gate": "handled", "reason": f"보낸 편지함에 {sent['sent_at'][11:]} 회신({sent['subject']})이 있음", "evidence_ids": [ev["id"], mail["id"]]}
+    done = handled(world, ev)
+    if done:
+        return done
     # 4. protection: hold until the window ends, then a boundary event brings it back
     prot = protected_until(world, ev)
     if prot:
@@ -151,6 +137,44 @@ def run_gates(world: World, ev: dict[str, Any]) -> dict[str, Any] | None:
     if cap and t not in NOT_INTERRUPTING and delivered_today(world) >= cap:
         return {"decision": "silent", "gate": "cap", "reason": f"오늘 보낸 메시지 {cap}건으로 하루 상한 도달", "evidence_ids": [ev["id"], "profile"]}
     return None
+
+
+def handled(world: World, ev: dict[str, Any]) -> dict[str, Any] | None:
+    """Already taken care of, by re-reading the source: the task is done, the user said so in the DM, or the user
+    replied to this thread. A follow-up that changes something (a correction, a new time) is not handled by an
+    earlier reply: it goes to the model, which sees the reply through classify_message."""
+    t, p = ev["type"], ev.get("payload", {})
+    if t == "reminder.due":
+        task = world.task(p.get("task_id", ""))
+        if task and task["status"] == "done":
+            return {"decision": "silent", "gate": "reread", "reason": f"원본을 다시 읽으니 이미 끝난 과제({task['done_at']})", "evidence_ids": [ev["id"], task["id"]]}
+        said = world.said_done(task) if task else None
+        if said:
+            return {"decision": "silent", "gate": "handled", "reason": f"{said['ts'][11:]} DM에서 이미 했다고 말함: {said['text']}", "evidence_ids": [ev["id"], task["id"]]}
+    mail = world.message(p.get("message_id", "")) if t == "message.received" else None
+    sent = world.reply_to(mail) if mail else None
+    if sent and not CHANGE_RE.search(mail["subject"] + " " + mail.get("body", "")):
+        return {"decision": "silent", "gate": "handled", "reason": f"보낸 편지함에 {sent['sent_at'][11:]} 회신({sent['subject']})이 있음", "evidence_ids": [ev["id"], mail["id"]]}
+    return None
+
+
+def drop_handled(world: World, ev: dict[str, Any]) -> dict[str, Any]:
+    """A boundary carries held items back; the ones the user took care of while they waited (replied during the
+    meeting, said it is done) are logged as silent here and do not reach the model."""
+    held = ev.get("payload", {}).get("held")
+    if not held:
+        return ev
+    keep = []
+    for h in held:
+        done = handled(world, h)
+        if not done:
+            keep.append(h)
+            continue
+        world.log({"event_id": h["id"], "event_type": h["type"], "ts": ev["ts"], "decision": "silent", "approval": "none",
+                   "reason": f"보류 중에 처리됨: {done['reason']}", "evidence_ids": done["evidence_ids"], "gate": done["gate"],
+                   "llm_called": False, "tools": [], "gated": [], "evidence_ok": True, "message": "", "model": world.model_name})
+    payload = {k: v for k, v in ev["payload"].items() if k != "held"}
+    return dict(ev, payload=dict(payload, held=keep) if keep else payload)
 
 
 class EventGateMiddleware(AgentMiddleware):
@@ -235,19 +259,31 @@ class DecisionAuditMiddleware(AgentMiddleware):
             if r is not None and str(r.content).startswith("User rejected"):
                 rejected_reason = str(r.content).split("reason:", 1)[-1].strip() if "reason:" in str(r.content) else ""
         memory_fallback = False
+        scope: dict[str, Any] = {}
         if approval == "rejected":
+            # how far the rejection reaches comes from the user's own words, kept in the log and on the memory line
+            kind, label = rejection_scope(rejected_reason or "")
+            until = {"today": f"{self.world.today()}T23:59", "later": (self.world.now + timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M")}.get(kind)
+            m = self.world.message(ev.get("payload", {}).get("message_id", "")) if ev["type"] == "message.received" else None
+            scope = {"rejection_scope": kind, "rejection_until": until, "rejected_category": (m or {}).get("category")}
+            pref = self.world.memories_dir / "preferences.md"
+            tag = f"출처: {ev['id']} 승인 거절"
             edited = any(tc["name"] in ("edit_file", "write_file") and "preferences" in json.dumps(tc["args"], ensure_ascii=False) for tc in calls)
-            if not edited:
-                pref = self.world.memories_dir / "preferences.md"
-                line = f"- {rejected_reason or '거절된 행동은 다시 제안하지 않는다'} | 출처: {ev['id']} 승인 거절 | 확인: {self.world.today()} | 종류: 직접 말함 | 상태: 후보\n"
-                pref.write_text(pref.read_text(encoding="utf-8").rstrip("\n") + "\n" + line, encoding="utf-8")
+            body = pref.read_text(encoding="utf-8")
+            if not edited or tag not in body:
+                line = f"- {rejected_reason or '거절된 행동은 다시 제안하지 않는다'} | {tag} | 확인: {self.world.today()} | 종류: 직접 말함 | 상태: 후보"
+                body = body.rstrip("\n") + "\n" + line + "\n"
                 memory_fallback = True
+            body = re.sub(rf"^(- [^\n]*{re.escape(tag)}[^\n]*?)( \| 범위: [^|\n]*)?( \| 상태: [^\n]*)?$",
+                          lambda mm: f"{mm.group(1)} | 범위: {label}{(' ~' + until[5:].replace('T', ' ')) if until else ''}{mm.group(3) or ''}",
+                          body, count=1, flags=re.M)
+            pref.write_text(body, encoding="utf-8")
         self.world.log({
             "event_id": ev["id"], "event_type": ev["type"], "ts": ev["ts"], "decision": decision, "approval": approval,
             "reason": reason, "evidence_ids": evidence, "evidence_ok": not missing, "missing_evidence": missing,
             "gate": None, "llm_called": True, "tools": [tc["name"] for tc in calls], "gated": [tc["name"] for tc in gated],
             "message": text, "model": self.world.model_name, "memory_fallback": memory_fallback, "usage": usage,
-            "personal_overlap": overlap,
+            "personal_overlap": overlap, **scope,
             "calls": [{"name": tc["name"], "args": _short(tc["args"]),
                        "result": _short(results[tc["id"]].content) if tc["id"] in results else None} for tc in calls],
         })

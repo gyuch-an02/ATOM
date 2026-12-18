@@ -11,7 +11,7 @@ from typing import Any, Literal
 from langchain_core.tools import StructuredTool
 
 from . import scoring
-from .world import World, hm_to_min, parse_ts
+from .world import DATA, World, hm_to_min, parse_ts
 
 GATED = ("write_calendar", "send_email", "share_file")
 REACTANCE_HIGH = 70  # onboarding reactance score from which optional notices back off after a rejection
@@ -41,9 +41,13 @@ def make_tools(world: World) -> list[StructuredTool]:
         return _j({"now": world.now.isoformat(timespec="minutes"), "tasks": rows})
 
     def read_task(task_id: str) -> str:
-        """Read one task by id, including done ones (to check whether it is already handled)."""
+        """Read one task by id, including done ones (to check whether it is already handled). materials, when
+        present, is the user's working material for it (conditions, results, the draft so far, advisor comments)."""
         t = world.task(task_id)
-        return _j(_strip(t) if t else {"error": "없는 과제", "task_id": task_id})
+        if not t:
+            return _j({"error": "없는 과제", "task_id": task_id})
+        mat = DATA / "world" / "materials" / f"{task_id}.md"
+        return _j(dict(_strip(t), materials=mat.read_text(encoding="utf-8")) if mat.exists() else _strip(t))
 
     def read_message(message_id: str) -> str:
         """Read one received message."""
@@ -124,20 +128,33 @@ def make_tools(world: World) -> list[StructuredTool]:
                 slot = {"date": world.today(), "start": s["start"], "end": s["end"], "cell": "반복"}
                 break
         prefs = (world.memories_dir / "preferences.md").read_text(encoding="utf-8")
-        # a rejection counts while its line is in preferences.md: deleting it from 내 기억 takes it back
-        rejected = [r for r in world.final_log().values() if r.get("approval") == "rejected" and f"출처: {r['event_id']} 승인 거절" in prefs]
+        # a rejection counts while its line is in preferences.md (deleting it from 내 기억 takes it back) and only as
+        # far as the user's words reached: this one mail, today, a few hours, this kind of mail, or always
+        rejected = [r for r in world.final_log().values() if r.get("approval") == "rejected" and f"출처: {r['event_id']} 승인 거절" in prefs
+                    and ("send_email" in r.get("gated", []) or r.get("event_type") == "message.received") and _reaches(r, m)]
         draft_allowed = "답장은 직접" not in prefs and not any("send_email" in r.get("gated", []) for r in rejected)
         recent = [r for r in rejected if world.now - parse_ts(r["ts"]) <= timedelta(hours=48)]
+        sent = world.reply_to(m)  # only a follow-up that changes something gets here past an earlier reply
         re_score = world.profile["dims"]["reactance"]
         backoff = re_score >= REACTANCE_HIGH and bool(recent) and task["due"][:10] != world.today()
         hint = {"decision_hint": "batch_only", "reason": f"개입 반발 {re_score}이고 {recent[-1]['event_id']}에서 거절한 지 48시간이 안 됐으며 오늘 마감이 아님: 묶음 칸에만 넣고 알리지 않음"} \
             if backoff else {"decision_hint": "notify"}
+        prior = {"prior_reply": {k: sent.get(k) for k in ("id", "sent_at", "subject", "body")},
+                 "change_note": "이미 회신한 스레드인데 정정이나 변경이 담긴 메일임: 회신 내용과 비교해 무엇이 바뀌었는지 확인하고 다시 판단할 것"} if sent else {}
         return _j({"message_id": message_id, "task_id": task["id"], "eisenhower": eis, "batch_slot": slot,
-                   "draft_reply_allowed": draft_allowed, **hint,
+                   "draft_reply_allowed": draft_allowed, **hint, **prior,
                    **({"due_assumed": due_assumed, "note": "메일에 마감이 적혀 있지 않아 다음 날 18:00으로 가정함. 사용자에게 가정이라고 밝힐 것"} if due_assumed else {}),
                    "preference_note": None if draft_allowed else "/memories/preferences.md: 행정 메일 답장은 직접 쓴다",
                    "evidence_ids": [message_id, task["id"], "state_map"] + ([] if draft_allowed else ["/memories/preferences.md"])
-                   + ([r["event_id"] for r in recent] + ["profile"] if backoff else [])})
+                   + ([r["event_id"] for r in recent] + ["profile"] if backoff else []) + ([sent["id"]] if sent else [])})
+
+    def _reaches(r: dict[str, Any], m: dict[str, Any]) -> bool:
+        """Does an earlier rejection apply to this mail? Records from before scopes default to the same kind of mail."""
+        scope, until = r.get("rejection_scope", "kind"), r.get("rejection_until")
+        if scope == "event" or (until and world.now > parse_ts(until)):
+            return False
+        cat, mine = r.get("rejected_category"), m.get("category")
+        return scope != "kind" or not cat or not mine or cat == mine
 
     def add_to_batch_slot(task_id: str, date: str, start: str, end: str) -> str:
         """Put a task into a routine batch slot in today's plan file (an internal output, not the calendar)."""
@@ -168,7 +185,8 @@ def make_tools(world: World) -> list[StructuredTool]:
         promoted = 0
         new_lines = []
         for line in text.splitlines():
-            if "상태: 후보" in line and "승인 거절" in line:
+            # only a rejection the user said should last ("앞으로…") becomes confirmed; the rest stays a candidate
+            if "상태: 후보" in line and "승인 거절" in line and "범위: 앞으로 계속" in line:
                 line = line.replace("상태: 후보", "상태: 확정")
                 promoted += 1
             new_lines.append(line)
@@ -198,8 +216,14 @@ def make_tools(world: World) -> list[StructuredTool]:
         Each block: start, end, title, cell, changed, and date when it goes to another day.
         Blocks with cell '고정' or '내 일정' are the user's own and are shown, not written. Requires the user's approval."""
         plan_id = f"plan_{world.current_event['id'] if world.current_event else 'x'}"
-        ids = world.write_day_plan(date, blocks, plan_id)
-        return f"{date} 하루 배치 캘린더에 {len(ids)}개 칸을 반영했습니다."
+        # re-read the user's calendar at the moment of writing: an approval can come after a meeting was added
+        fixed = [e for e in world.calendar(fresh=True)["primary"] if e.get("fixed")]
+        clash = [b for b in blocks if b.get("cell") not in ("고정", "내 일정") and any(
+            e["date"] == (b.get("date") or date) and b["start"] < e["end"] and e["start"] < b["end"] for e in fixed)]
+        ids = world.write_day_plan(date, [b for b in blocks if b not in clash], plan_id)
+        note = (" 승인을 기다리는 사이 내 캘린더와 겹치게 된 칸은 쓰지 않았습니다: "
+                + ", ".join(f"{b['start']}–{b['end']} {b['title']}" for b in clash) + ". 다시 계획해 주세요.") if clash else ""
+        return f"{date} 하루 배치 캘린더에 {len(ids)}개 칸을 반영했습니다.{note}"
 
     def send_email(to: str, subject: str, body: str) -> str:
         """Send an email as the user (mock outbox). Requires the user's approval."""

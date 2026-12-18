@@ -34,6 +34,17 @@ def parse_ts(ts: str) -> datetime:
 
 BOUNDARY = ("calendar.ended", "work.start", "sleep.end")
 STOP_TERMS = {"re", "fw", "fwd", "재요청", "안내", "요청"}
+# a follow-up that changes something (a correction, a new time, place or file, a cancellation) needs a new look
+# even after the user replied; a plain reminder ("다시 안내드립니다") does not
+CHANGE_RE = re.compile(r"정정|변경|취소|교체|연기|바뀌|바뀐|수정(?:된|본|사항|하여|했)|correct|revis|chang|cancel|reschedul|updated", re.I)
+GENERIC_TAGS = {"재요청", "정정", "안내", "공지", "알림", "긴급", "중요", "회신", "re", "fw", "fwd"}
+# how far a rejection reaches, read from the user's own words; first match wins, the default is the same kind of mail
+SCOPE_RULES = [
+    (re.compile(r"이번\s*(?:건|만|메일|한\s*번)|이\s*건|이것만"), "event", "이번 건에만"),
+    (re.compile(r"오늘"), "today", "오늘만"),
+    (re.compile(r"지금은|바빠|나중에"), "later", "3시간 동안"),
+    (re.compile(r"앞으로|항상|모든|언제나|전부"), "always", "앞으로 계속"),
+]
 DONE_RE = re.compile(r"냈|했|완료|보냈|끝")
 NOT_DONE_RE = re.compile(r"못|안 ?했|아직|안 냈")
 
@@ -44,6 +55,23 @@ def terms(text: str) -> set[str]:
 
 def shares(ts: set[str], text: str, k: int = 2) -> bool:
     return sum(t in text for t in ts) >= k
+
+
+def mail_addr(s: str) -> str:
+    m = re.search(r"<([^>]+)>", s)
+    return (m.group(1) if m else s).strip().lower()
+
+
+def subject_tags(subject: str) -> set[str]:
+    """Bracketed tags that name a project or venue ([KCBS]); generic ones ([재요청], [정정]) say nothing about the thread."""
+    return {t.strip().lower() for t in re.findall(r"\[([^\]]+)\]", subject)} - GENERIC_TAGS
+
+
+def rejection_scope(reason: str) -> tuple[str, str]:
+    """(scope, label) of a rejection reason: event, today, later, always, or kind (the same kind of mail)."""
+    if not (reason or "").strip():
+        return "event", "이번 건에만"  # no reason given: nothing says it should reach further
+    return next(((scope, label) for pat, scope, label in SCOPE_RULES if pat.search(reason)), ("kind", "같은 종류 메일에"))
 
 
 def content_key(mail: dict[str, Any]) -> str:
@@ -134,8 +162,8 @@ class World:
         return self.now.strftime("%Y-%m-%d")
 
     # ------------------------------------------------------------------ calendar (mock)
-    def calendar(self) -> dict[str, list[dict[str, Any]]]:
-        return self._load(self.calendar_path)
+    def calendar(self, fresh: bool = False) -> dict[str, list[dict[str, Any]]]:
+        return self._load(self.calendar_path)  # always read from the file; fresh matters for LiveWorld's cache
 
     def events_on(self, date: str) -> list[dict[str, Any]]:
         """Personal events come back as a bare busy block: every reader (planner, tools, the model) sees only the time."""
@@ -266,6 +294,13 @@ class World:
     def dm_history(self, hours: int = 24) -> list[dict[str, Any]]:
         """What the user said in the DM within the last `hours`."""
         return [c for c in self.conversation if timedelta(0) <= self.now - parse_ts(c["ts"]) <= timedelta(hours=hours)]
+
+    def reply_to(self, mail: dict[str, Any]) -> dict[str, Any] | None:
+        """The user's reply to this sender on the same thread within 7 days, if one was sent by now."""
+        tags = subject_tags(mail["subject"])
+        return next((s for s in reversed(self.sent_mail()) if mail_addr(s["to"]) == mail_addr(mail["from"])
+                     and self.now - parse_ts(s["sent_at"]) <= timedelta(days=7) and shares(terms(mail["subject"]), s["subject"])
+                     and (not tags or tags & subject_tags(s["subject"]))), None)
 
     def said_done(self, task: dict[str, Any]) -> dict[str, Any] | None:
         """The user's latest DM line in 24 hours that names the task and says it is done."""
@@ -401,7 +436,7 @@ class World:
 
     # ------------------------------------------------------------------ evidence ids
     def known_ids(self) -> set[str]:
-        ids = {t["id"] for t in self.tasks} | {m["id"] for m in self.inbox}
+        ids = {t["id"] for t in self.tasks} | {m["id"] for m in self.inbox} | {s["id"] for s in self.sent_mail() if s.get("id")}
         ids |= {a["id"] for a in self.activity} | {c["id"] for c in self.checkins}
         cal = self.calendar()
         ids |= {e["id"] for e in cal["primary"]} | {e["id"] for e in cal["day-plan"]}

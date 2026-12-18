@@ -14,6 +14,8 @@ import logging
 import re
 from typing import Any, Callable
 
+from proactive_agent.world import rejection_scope
+
 from . import commands, memory, views
 from .bridge import Approval, Bridge, Result, Say
 from .render import approval_blocks, approval_fallback, reject_modal, resolved_blocks, sections, to_mrkdwn, undo_blocks
@@ -225,7 +227,9 @@ class Surface:
         self.client.views_open(trigger_id=trigger_id, view=reject_modal(event_id, channel, ts))
 
     def on_reject(self, event_id: str, reason: str) -> None:
-        self._decide(event_id, "reject", reason, f"🚫 거절함{': ' + reason if reason else ''}")
+        # say back how far ATOM will carry this rejection, read from the reason (proactive_agent.world.SCOPE_RULES)
+        reach = rejection_scope(reason)[1] + " 적용"
+        self._decide(event_id, "reject", reason, f"🚫 거절함{': ' + reason if reason else ''} ({reach})")
 
     def _decide(self, event_id: str, decision: str, message: str, outcome: str) -> None:
         r = self.bridge.decide(event_id, decision, message)

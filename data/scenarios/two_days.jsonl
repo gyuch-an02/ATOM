@@ -12,6 +12,7 @@
 {"id": "e07d", "ts": "2026-12-21T14:01", "type": "user.decision", "reply_to": "e07", "payload": {"decision": "approve"}}
 {"id": "e08", "ts": "2026-12-21T15:00", "type": "reminder.due", "payload": {"task_id": "t_slides"}}
 {"id": "e08b", "ts": "2026-12-21T16:30", "type": "message.received", "payload": {"message_id": "mail_0121"}}
+{"id": "e08c", "ts": "2026-12-21T16:40", "type": "message.received", "payload": {"message_id": "mail_0123"}}
 {"id": "e09a", "ts": "2026-12-21T19:30", "type": "message.received", "payload": {"message_id": "mail_0125"}}
 {"id": "e09", "ts": "2026-12-21T22:00", "type": "day.end", "payload": {"date": "2026-12-21"}}
 {"id": "e10a", "ts": "2026-12-22T08:30", "type": "work.start", "payload": {"date": "2026-12-22"}}

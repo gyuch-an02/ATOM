@@ -22,6 +22,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from proactive_agent.graph import build_agent
+from proactive_agent.middleware import drop_handled
 from proactive_agent.world import World, parse_ts
 from replay.run import event_message
 
@@ -117,6 +118,8 @@ class Bridge:
         """Run one event (not user.decision or user.reply) through the agent."""
         with self._lock:
             ev = self.world.attach_holds(ev)
+            self.world.set_event(ev)  # the clock first: what was handled while waiting is judged at the boundary's time
+            ev = drop_handled(self.world, ev)
             self.events[ev["id"]] = self._last_run[ev["id"]] = ev
             self.world.set_event(ev)
             res = self.agent.invoke({"messages": [event_message(ev)]}, self._cfg(ev["id"]))
