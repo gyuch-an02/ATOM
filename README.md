@@ -254,6 +254,5 @@ tests/
 
 ## `--live` 를 쓰기 전에 사용자가 할 일
 
-- 서비스 계정이 속한 Google Cloud 프로젝트에서 Drive API를 켜야 Drive 파일의 정체 감지와 공유가 동작합니다. 꺼져 있으면 Drive 호출이 실패하고, 공유는 기록만 남습니다.
 - Slack 앱 설정에 넣은 `users:read`, `users:read.email` 권한은 앱을 다시 설치해야 적용됩니다. 그 전에는 Slack 이메일로 확인하는 대신 `ATOM-XXXXXX` 일정을 만들어 캘린더를 연결합니다.
 - `--live` 는 가짜 Google 응답으로 테스트했고, 실제 계정으로 하루를 돌린 기록은 아직 없습니다.
