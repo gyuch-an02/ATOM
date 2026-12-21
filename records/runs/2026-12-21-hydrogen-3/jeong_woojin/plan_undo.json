@@ -1,0 +1,34 @@
+{
+  "plan_e01": [],
+  "plan_e07": [
+    {
+      "id": "dp_20261221_plan_e01_02",
+      "date": "2026-12-21",
+      "start": "14:00",
+      "end": "15:40",
+      "title": "학위논문 3장 초안",
+      "task_id": "t_ch3",
+      "private": {
+        "agent": "proactive",
+        "plan_id": "plan_e01",
+        "block_id": "b02",
+        "cell": "창의"
+      }
+    },
+    {
+      "id": "dp_20261221_plan_e01_03",
+      "date": "2026-12-21",
+      "start": "18:00",
+      "end": "18:30",
+      "title": "휴식",
+      "task_id": null,
+      "private": {
+        "agent": "proactive",
+        "plan_id": "plan_e01",
+        "block_id": "b03",
+        "cell": "휴식"
+      }
+    }
+  ],
+  "plan_e11": []
+}

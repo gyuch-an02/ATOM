@@ -112,7 +112,10 @@ def test_chat_onboarding_writes_the_same_profile(tmp_path):
     for key in ("dims", "high_standards", "intervention_pref", "style", "sleep", "chronotype"):
         assert made[key] == persona[key]
     assert json.loads((tmp_path / "new_user" / "state_map.json").read_text(encoding="utf-8"))
-    assert "출처: 온보딩 33번" in (tmp_path / "new_user" / "memories" / "preferences.md").read_text(encoding="utf-8")
+    prefs = (tmp_path / "new_user" / "memories" / "preferences.md").read_text(encoding="utf-8")
+    about = (tmp_path / "new_user" / "memories" / "about.md").read_text(encoding="utf-8")
+    assert "출처: 온보딩 33번" in prefs and "종류: 직접 말함" in prefs
+    assert rec["role"] in about and "종류: 직접 말함" in about
 
 
 def test_chat_onboarding_never_overwrites_a_persona(tmp_path):

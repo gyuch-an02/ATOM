@@ -18,12 +18,15 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from langchain_core.messages import HumanMessage
-from langgraph.checkpoint.memory import InMemorySaver
+import json
+import os
+
+from langgraph.checkpoint.memory import InMemorySaver, PersistentDict
 from langgraph.types import Command
 
 from proactive_agent.graph import build_agent
 from proactive_agent.middleware import drop_handled
-from proactive_agent.world import World, parse_ts
+from proactive_agent.world import World, parse_ts, reject_message
 from replay.run import event_message
 
 HISTORY_LIMIT = 10      # KAIROS COMPACT_HISTORY_LIMIT, as in the old ATOM
@@ -69,10 +72,28 @@ class Result:
     out: list[Approval | Say] = field(default_factory=list)
 
 
+def disk_saver(run_dir: Any) -> InMemorySaver:
+    """InMemorySaver whose five dicts are pickled in run_dir after each run, so approvals still waiting survive a restart.
+    The names follow the order InMemorySaver.__init__ makes them (langgraph-checkpoint 4.4)."""
+    names = iter(("storage", "writes", "blobs", "transcripts", "transcript_entries"))
+
+    def factory(*args: Any) -> PersistentDict:
+        d = PersistentDict(*args, filename=str(run_dir / f"checkpoint-{next(names)}.pkl"))
+        if os.path.exists(d.filename):
+            d.load()
+        return d
+    return InMemorySaver(factory=factory)  # type: ignore[arg-type]
+
+
+KEPT = ("events", "pending", "actions", "open_questions", "_replies", "_said", "_approved", "_last_run")
+
+
 class Bridge:
-    def __init__(self, world: World, model: str | None = None, agent: Any = None):
+    def __init__(self, world: World, model: str | None = None, agent: Any = None, persist: bool = False):
+        """persist: keep the agent's checkpoints and this bridge's maps in the run directory (Slack runs)."""
         self.world = world
-        self.agent = agent or build_agent(world, model, checkpointer=InMemorySaver())
+        self.saver = disk_saver(world.run_dir) if persist else InMemorySaver()
+        self.agent = agent or build_agent(world, model, checkpointer=self.saver)
         self.events: dict[str, dict[str, Any]] = {}
         self.pending: dict[str, bool] = {}
         self.open_questions: dict[str, str] = {}  # event id -> the question the agent asked there
@@ -80,13 +101,29 @@ class Bridge:
         self._said = 0  # free-text DM messages, named m1, m2, ...
         self._approved: dict[str, str] = {}  # event id of an approved card -> id of the event that ran the action
         self._last_run: dict[str, dict[str, Any]] = {}  # event id -> the last event that ran on its thread
+        self.actions: dict[str, list[dict[str, Any]]] = {}  # event id -> the gated actions waiting there
         self._lock = threading.Lock()  # the world holds one current event, so one run at a time
+        self.state_path = world.run_dir / "bridge.json" if persist else None
+        if self.state_path and self.state_path.exists():
+            self.__dict__.update(json.loads(self.state_path.read_text(encoding="utf-8")))
+
+    def _save(self) -> None:
+        if not self.state_path:
+            return
+        for d in (self.saver.storage, self.saver.writes, self.saver.blobs, self.saver.transcripts, self.saver.transcript_entries):
+            d.sync()
+        self.state_path.write_text(json.dumps({k: getattr(self, k) for k in KEPT}, ensure_ascii=False), encoding="utf-8")
 
     # ------------------------------------------------------------------ helpers
     def _cfg(self, event_id: str) -> dict[str, Any]:
         return {"configurable": {"thread_id": f"{self.world.user_id}-{event_id}"}}
 
     def _result(self, event_id: str, res: dict[str, Any], said_before: str = "", shown_on: str | None = None) -> Result:
+        r = self._outcome(event_id, res, said_before, shown_on)
+        self._save()
+        return r
+
+    def _outcome(self, event_id: str, res: dict[str, Any], said_before: str = "", shown_on: str | None = None) -> Result:
         """`event_id` is the event that ran; `shown_on` is the event whose Slack thread shows the output."""
         shown_on = shown_on or event_id
         interrupts = res.get("__interrupt__") or []
@@ -94,6 +131,7 @@ class Bridge:
         ev = self.events[event_id]
         if interrupts:
             actions = [dict(a) for i in interrupts for a in i.value.get("action_requests", [])]
+            self.actions[shown_on] = actions
             names = [a["name"] for a in actions]
             self.world.log({"event_id": event_id, "event_type": ev["type"], "ts": ev["ts"], "decision": "act",
                             "approval": "requested", "reason": "승인 대기", "evidence_ids": [event_id], "llm_called": True,
@@ -142,8 +180,10 @@ class Bridge:
             self._said += 1
             return {"id": f"u{self._said}", "ts": self.world.now.strftime("%Y-%m-%dT%H:%M"), "type": type_, "payload": payload, "by": "user"}
 
-    def decide(self, event_id: str, decision: str, message: str = "") -> Result | None:
-        """Approve or reject the gated action waiting on `event_id`. None if nothing is waiting."""
+    def decide(self, event_id: str, decision: str, message: str = "", scope: str | None = None,
+               edited: dict[str, Any] | None = None) -> Result | None:
+        """Approve or reject the gated action waiting on `event_id`. None if nothing is waiting. A rejection carries
+        how far it reaches: the scope the user picked, or the one their words say (world.rejection_scope)."""
         with self._lock:
             if not self.pending.get(event_id):
                 return None
@@ -151,24 +191,34 @@ class Bridge:
             self.world.set_event(ran)
             d: dict[str, Any] = {"type": decision}
             if decision == "reject":
-                d["message"] = message
+                d["message"] = reject_message(message, scope)
+            if decision == "edit":  # approve with the user's changes to the action's arguments
+                a = self.actions[event_id][0]
+                d["edited_action"] = {"name": a["name"], "args": {**a["args"], **(edited or {})}}
             res = self.agent.invoke(Command(resume={"decisions": [d]}), self._cfg(event_id))
-            if decision == "approve":
+            if decision in ("approve", "edit"):
                 self._approved[event_id] = ran["id"]
             return self._result(ran["id"], res, shown_on=event_id)
 
-    def undo(self, event_id: str) -> int | None:
-        """Take back the day plan approved on `event_id`. None if it wrote no plan or was already taken back."""
+    def undo(self, event_id: str) -> dict[str, Any] | None:
+        """Take back what the approval on `event_id` did: the day plan it wrote ('plan': earlier blocks restored), mail
+        still in its send window ('mail'), shares ('share'). 'late' counts mail already sent. None if nothing is left."""
         with self._lock:
             ran = self._approved.get(event_id)
-            n = self.world.undo_day_plan(f"plan_{ran}") if ran else None
-            if n is None:
+            if not ran:
                 return None
+            got: dict[str, Any] = dict(self.world.undo_sent(ran), plan=self.world.undo_day_plan(f"plan_{ran}"))
+            if got["plan"] is None and not got["mail"] and not got["share"]:
+                if not got["late"]:
+                    return None
+                del self._approved[event_id]
+                return got
             del self._approved[event_id]
+            self._save()
             rec = self.world.final_log().get(ran)
             if rec:
                 self.world.log(dict(rec, undone=True, undone_at=self.world.now.strftime("%Y-%m-%dT%H:%M")))
-            return n
+            return got
 
     def reply(self, event_id: str, text: str) -> Result | None:
         """The user's answer to a question the agent asked on `event_id`. None if no question is open."""
@@ -177,6 +227,7 @@ class Bridge:
             question = self.open_questions.get(event_id)
             if ev is None or question is None or self.pending.get(event_id):
                 return None
+            self.world.note_reply(ev, text)
             n = self._replies[event_id] = self._replies.get(event_id, 0) + 1
             rev = {"id": f"{event_id}r{n}", "ts": ev["ts"], "type": "user.reply", "reply_to": event_id,
                    "payload": {"text": text}}

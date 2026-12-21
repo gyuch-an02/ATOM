@@ -110,6 +110,7 @@ def task_modal(world: World) -> dict[str, Any]:
         ("due_day", "어느 날까지인가요?", {"type": "datepicker", "initial_date": world.today()}),
         ("due", "몇 시까지 끝내야 하나요?", {"type": "timepicker", "initial_time": "18:00"}),
         ("level", "어떤 일인가요?", {"type": "radio_buttons", "options": [_opt("집중이 필요해요", "high"), _opt("가볍게 할 수 있어요", "low")]}),
+        ("importance", "얼마나 중요한가요?", {"type": "radio_buttons", "options": IMPORTANCE, "initial_option": IMPORTANCE[1]}),
     ]
     return {"type": "modal", "callback_id": "atom_task_submit", "title": {"type": "plain_text", "text": "할 일 하나 추가"},
             "submit": {"type": "plain_text", "text": "추가하기"}, "close": {"type": "plain_text", "text": "취소"},
@@ -117,12 +118,39 @@ def task_modal(world: World) -> dict[str, Any]:
                         "element": dict(action_id="val", **element)} for k, label, element in fields]}
 
 
-def task_from_modal(values: dict[str, Any]) -> tuple[str, str, int, str]:
-    """(title, due, minutes, type) from a submitted 할 일 추가 modal."""
+IMPORTANCE = [_opt("꼭 해야 하는 일", "0.8"), _opt("보통", "0.6"), _opt("덜 중요한 일", "0.4")]
+
+
+def task_from_modal(values: dict[str, Any]) -> tuple[str, str, int, str, float]:
+    """(title, due, minutes, type, importance) from a submitted 할 일 추가 modal."""
     v = {k: values[k]["val"] for k in values}
     due = f"{v['due_day']['selected_date']}T{v['due']['selected_time']}"
     kind = "창의" if v["level"]["selected_option"]["value"] == "high" else "반복"
-    return v["title"]["value"].strip(), due, int(v["duration"]["selected_option"]["value"]), kind
+    importance = float(((v.get("importance") or {}).get("selected_option") or {}).get("value", 0.6))
+    return v["title"]["value"].strip(), due, int(v["duration"]["selected_option"]["value"]), kind, importance
+
+
+STATE_ITEMS = [
+    ("kss", "지금 얼마나 졸린가요?", {1: "매우 또렷함", 3: "또렷함", 5: "보통", 7: "졸림", 9: "매우 졸림"}),
+    ("fatigue", "머리가 얼마나 지쳤나요?", {1: "전혀", 5: "보통", 9: "매우 지침"}),
+    ("focus", "지금 집중이 얼마나 되나요?", {1: "전혀 안 됨", 5: "보통", 9: "아주 잘 됨"}),
+]
+
+
+def state_modal() -> dict[str, Any]:
+    """The state check-in as one window: sleepiness (KSS), mental fatigue and focus, 1-9 (the 체크인 command's scale)."""
+    blocks = [{"type": "input", "block_id": k, "label": {"type": "plain_text", "text": label},
+               "element": {"type": "static_select", "action_id": "val", "placeholder": {"type": "plain_text", "text": "1~9"},
+                           "options": [_opt(f"{n} {anchors[n]}" if n in anchors else str(n), str(n)) for n in range(1, 10)]}}
+              for k, label, anchors in STATE_ITEMS]
+    return {"type": "modal", "callback_id": "atom_state_submit", "title": {"type": "plain_text", "text": "지금 상태"},
+            "submit": {"type": "plain_text", "text": "알려 주기"}, "close": {"type": "plain_text", "text": "취소"}, "blocks": blocks}
+
+
+def state_from_modal(values: dict[str, Any]) -> str:
+    """The 체크인 command the window stands for."""
+    n = {k: values[k]["val"]["selected_option"]["value"] for k in ("kss", "fatigue", "focus")}
+    return f"체크인 졸림 {n['kss']} 피로 {n['fatigue']} 집중 {n['focus']}"
 
 
 def notes_modal(world: World) -> dict[str, Any]:

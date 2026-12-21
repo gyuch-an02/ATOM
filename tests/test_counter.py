@@ -179,3 +179,88 @@ def test_only_a_rejection_meant_to_last_is_confirmed_at_day_end(seo):
     lines = (seo.memories_dir / "preferences.md").read_text(encoding="utf-8").splitlines()
     assert out["promoted_to_confirmed"] == 1
     assert any("출처: e06" in l and "상태: 후보" in l for l in lines) and any("출처: e07" in l and "상태: 확정" in l for l in lines)
+
+
+def test_post_midnight_sleep_protects_only_during_sleep_window(seo):
+    seo.profile["sleep"] = {"start": "01:00", "end": "09:00"}
+    e_night = ev("sn1", "2026-12-21T02:00", "message.received", message_id="mail_0114")
+    assert run_gates(at(seo, e_night["ts"]), e_night)["gate"] == "protect"
+    e_day = ev("sn2", "2026-12-21T14:30", "message.received", message_id="mail_0114")
+    assert run_gates(at(seo, e_day["ts"]), e_day) is None
+
+
+def test_boundary_event_attaches_holds_inside_middleware_without_caller_helper(tmp_path):
+    """langgraph dev (seed_server) sends raw boundary events without pre-calling attach_holds."""
+    from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.types import Command
+    from proactive_agent.graph import build_agent
+    from replay.run import event_message
+
+    w = World("seo_jiwon", tmp_path / "srv")
+    agent = build_agent(w, "scripted", checkpointer=InMemorySaver())
+    e_hold = ev("e06b", "2026-12-21T13:20", "message.received", message_id="mail_0118")
+    agent.invoke({"messages": [event_message(e_hold)]}, {"configurable": {"thread_id": "t1"}})
+    assert w.final_log()["e06b"]["decision"] == "hold"
+
+    e_end = ev("e06c", "2026-12-21T14:00", "calendar.ended", ref="pcal_mon_lab")
+    res = agent.invoke({"messages": [event_message(e_end)]}, {"configurable": {"thread_id": "t2"}})
+    assert res.get("__interrupt__")  # e06b was attached and reached send_email approval
+    agent.invoke(Command(resume={"decisions": [{"type": "approve"}]}), {"configurable": {"thread_id": "t2"}})
+    rec = w.final_log()["e06c"]
+    assert rec["decision"] == "act" and rec["approval"] == "approved" and rec["gate"] is None and "mail_0118" in rec["evidence_ids"]
+
+
+def test_check_fit_handles_short_remaining_window_and_tomorrow_fixed_event(seo):
+    from proactive_agent import scoring
+
+    cal = seo.calendar()
+    cal["primary"].append({"id": "pcal_tue_am", "date": "2026-12-22", "start": "10:00", "end": "11:00",
+                           "title": "오전 미팅", "fixed": True, "scope": "work"})
+    seo._write_json(seo.calendar_path, cal)
+    seo.checkins.append({"id": "ck_1540", "at": "2026-12-21T15:40", "kss": 8, "mental_fatigue": 7, "focus": 2})
+    fit = scoring.check_fit(at(seo, "2026-12-21T15:40"))
+    assert fit["mismatch"] is True
+    for b in fit["proposed_blocks"]:
+        assert b["start"] < b["end"], f"invalid block range: {b}"
+    moved = [b for b in fit["proposed_blocks"] if b.get("date") == "2026-12-22"]
+    assert moved and moved[0]["start"] == "11:00" and moved[0]["end"] == "12:00"
+
+
+def test_classify_message_is_idempotent_and_persists_task(seo):
+    mail = {"id": "mail_nodue", "from": "행정실 <office@example.ac.kr>", "subject": "연구실 점검 안내",
+            "received_at": "2026-12-21T11:00", "category": "admin", "body": "점검표를 제출해 주세요."}
+    at(seo, "2026-12-21T11:10").inbox.append(mail)
+    c1 = classify(seo, "mail_nodue")
+    c2 = classify(seo, "mail_nodue")
+    assert c1["task_id"] == c2["task_id"] == "t_mail_nodue"
+    assert c1["due_assumed"] == c2["due_assumed"] == "2026-12-22T18:00"
+    assert sum(1 for t in seo.tasks if t["id"] == "t_mail_nodue") == 1
+    assert seo.tasks_path.exists() and any(t["id"] == "t_mail_nodue" for t in json.loads(seo.tasks_path.read_text(encoding="utf-8")))
+
+
+def test_write_calendar_all_clashing_keeps_existing_day_plan(seo):
+    at(seo, "2026-12-21T08:40").set_event(ev("e01", "2026-12-21T08:30", "day.start", date="2026-12-21"))
+    seo.write_day_plan("2026-12-21", [{"start": "09:00", "end": "10:00", "title": "기존 칸", "cell": "반복"}], "plan_old")
+    cal = seo.calendar()
+    cal["primary"].append({"id": "pcal_new", "date": "2026-12-21", "start": "10:00", "end": "12:00", "title": "긴급 회의", "fixed": True, "scope": "work"})
+    seo._write_json(seo.calendar_path, cal)
+    out = tool(seo, "write_calendar").invoke({"date": "2026-12-21", "blocks": [
+        {"start": "10:00", "end": "12:00", "title": "3장", "cell": "창의", "task_id": "t_ch3"}]})
+    assert "기존 배치를 그대로 두었습니다" in out
+    assert [e["title"] for e in seo.calendar()["day-plan"]] == ["기존 칸"]
+
+
+@pytest.mark.parametrize("text", ["연구실 장비 현황 제출 아직 안 보냈어요", "연구실 장비 현황 제출 안 끝냈어요", "연구실 장비 현황 제출 하지 않았어요"])
+def test_korean_negations_do_not_count_as_done(seo, text):
+    seo.conversation = [{"ts": "2026-12-22T10:30", "from": "user", "text": text}]
+    e = ev("xn", "2026-12-22T14:30", "reminder.due", task_id="t_admin")
+    assert run_gates(at(seo, e["ts"]), e) is None
+
+
+def test_plan_day_respects_profile_work_hours(seo):
+    from proactive_agent import scoring
+
+    seo.profile["work_hours"] = {"start": "10:00", "end": "15:00"}
+    plan = scoring.plan_day(at(seo, "2026-12-21T08:30"), "2026-12-21")
+    agent_blocks = [b for b in plan["blocks"] if b["cell"] != "고정"]
+    assert agent_blocks and all(b["start"] >= "10:10" and b["end"] <= "15:00" for b in agent_blocks)

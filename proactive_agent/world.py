@@ -46,7 +46,7 @@ SCOPE_RULES = [
     (re.compile(r"앞으로|항상|모든|언제나|전부"), "always", "앞으로 계속"),
 ]
 DONE_RE = re.compile(r"냈|했|완료|보냈|끝")
-NOT_DONE_RE = re.compile(r"못|안 ?했|아직|안 냈")
+NOT_DONE_RE = re.compile(r"못|아직|안\s*(?:했|냈|보냈|끝)|(?:하|내|보내|끝내)지\s*않")
 
 
 def terms(text: str) -> set[str]:
@@ -67,11 +67,75 @@ def subject_tags(subject: str) -> set[str]:
     return {t.strip().lower() for t in re.findall(r"\[([^\]]+)\]", subject)} - GENERIC_TAGS
 
 
+SCOPE_LABELS = {"event": "이번 건에만", "today": "오늘만", "later": "3시간 동안", "kind": "같은 종류 메일에", "always": "앞으로 계속"}
+SCOPE_TAG = re.compile(r"\s*\[범위: ([^\]]+)\]")
+
+
+def strip_scope(reason: str) -> str:
+    return SCOPE_TAG.sub("", reason or "").strip()
+
+
 def rejection_scope(reason: str) -> tuple[str, str]:
-    """(scope, label) of a rejection reason: event, today, later, always, or kind (the same kind of mail)."""
-    if not (reason or "").strip():
+    """(scope, label) of a rejection reason: event, today, later, always, or kind (the same kind of mail).
+    A scope the user picked in the rejection window travels as "[범위: <label>]" and wins over the words."""
+    m = SCOPE_TAG.search(reason or "")
+    picked = next((k for k, v in SCOPE_LABELS.items() if m and v == m.group(1)), None)
+    if picked:
+        return picked, SCOPE_LABELS[picked]
+    reason = strip_scope(reason)
+    if not reason:
         return "event", "이번 건에만"  # no reason given: nothing says it should reach further
     return next(((scope, label) for pat, scope, label in SCOPE_RULES if pat.search(reason)), ("kind", "같은 종류 메일에"))
+
+
+def reject_message(reason: str, scope: str | None = None) -> str:
+    """What a rejection tells the agent: the user's reason and how far it reaches, so the agent says no more than that."""
+    label = SCOPE_LABELS.get(scope or "") or rejection_scope(reason)[1]
+    return f"{strip_scope(reason)} [범위: {label}]".strip()
+
+
+KIND_RULES = [
+    (re.compile(r"행정|제출|서명|신청서|서류|양식|증명|office|admin", re.I), "admin"),
+    (re.compile(r"리뷰|심사|학회|투고|review|conference|journal", re.I), "review"),
+    (re.compile(r"세미나|공지|안내|소식|notice|seminar|newsletter", re.I), "notice"),
+]
+REPLY_RE = re.compile(r"회신|답장|답변|제출|알려\s*주|확인해\s*주|참석 여부|reply|respond|let us know", re.I)
+
+
+def mail_kind(m: dict[str, Any]) -> str:
+    """The kind of a mail a rejection can reach: the mock's category, or for real mail a guess from the sender and
+    subject, and failing that the sender's domain (never 'every mail')."""
+    if m.get("category"):
+        return m["category"]
+    text = m.get("from", "") + " " + m.get("subject", "")
+    return next((k for pat, k in KIND_RULES if pat.search(text)), "from:" + mail_addr(m.get("from", "")).split("@")[-1])
+
+
+def facts(text: str) -> set[str]:
+    """Dates and times a text names, normalized: 12월 24일 and 12/24 are one day, 오후 5시 and 17:00 one time."""
+    out = {f"d{int(a)}-{int(b)}" for a, b in re.findall(r"(\d{1,2})\s*월\s*(\d{1,2})\s*일", text)}
+    out |= {f"d{int(a)}-{int(b)}" for a, b in re.findall(r"(?<![\d:/])(\d{1,2})/(\d{1,2})(?![\d/])", text)}
+    for pm, h, mi in re.findall(r"(오후\s*)?(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분)?", text):
+        out.add(f"t{int(h) + (12 if pm and int(h) < 12 else 0)}:{int(mi or 0):02d}")
+    out |= {f"t{int(h)}:{mi}" for h, mi in re.findall(r"(?<!\d)(\d{1,2}):(\d{2})(?!\d)", text)}
+    return out
+
+
+def markers(text: str) -> set[str]:
+    """Names that tell projects apart: bracket tags that are not generic, and Latin acronyms (KSBMB, BK21)."""
+    found = {t.strip().lower() for t in re.findall(r"\[([^\]]+)\]", text)}
+    found |= {a.lower() for a in re.findall(r"(?<![A-Za-z0-9])[A-Z]{2,}[A-Z0-9]*(?![A-Za-z0-9])", text)}
+    return found - GENERIC_TAGS
+
+
+READING_RE = re.compile(r"^\s*5(?!\d)|읽|정리하는 중|생각(?:하는|을 정리하는) 중")
+
+
+def checkin_levels(c: dict[str, Any]) -> tuple[str, str]:
+    """(focus, fatigue) levels of a state check-in (PRD 9.5)."""
+    fatigue = "high" if c["kss"] >= 7 or c["mental_fatigue"] >= 6 else "low" if c["kss"] <= 4 and c["mental_fatigue"] <= 3 else "mid"
+    focus = "high" if c["focus"] >= 5 else "low" if c["focus"] <= 3 else "mid"
+    return focus, fatigue
 
 
 def content_key(mail: dict[str, Any]) -> str:
@@ -104,7 +168,7 @@ class World:
         self.run_dir = Path(self.run_dir)
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self.profile = self._load(self.user_dir / "profile.json")
-        self.state_map = self._load(self.user_dir / "state_map.json")
+        self.prior_map = self._load(self.user_dir / "state_map.json")  # onboarding or persona sample; check-ins correct it (state_map)
         self.tasks_path = self.run_dir / "tasks.json"  # tasks and check-ins the user changes from Slack live in the run
         self.checkins_path = self.run_dir / "checkins.json"
         self.tasks = self._read_json(self.tasks_path, None) or self._load(DATA / "world" / "tasks.json")
@@ -114,6 +178,8 @@ class World:
         self.sent = self._read_json(DATA / "world" / "sent.json", [])
         conv = DATA / "world" / "conversation.jsonl"
         self.conversation = [json.loads(line) for line in conv.read_text(encoding="utf-8").splitlines() if line.strip()] if conv.exists() else []
+        self.dm_path = self.run_dir / "dm.jsonl"  # this run's DM lines, kept so a restart remembers them
+        self.conversation += self._dm_lines()
         cal_path = self.run_dir / "calendar.json"
         if not cal_path.exists():
             shutil.copy(DATA / "world" / "calendar.json", cal_path)
@@ -256,6 +322,27 @@ class World:
         rows = [c for c in self.checkins if parse_ts(c["at"]) <= self.now]
         return rows[-1] if rows else None
 
+    CALIBRATE_MIN = 3  # check-ins a slot needs before they outvote the prior (PRD 9.5: two weeks of check-ins)
+
+    @property
+    def state_map(self) -> list[dict[str, Any]]:
+        """The focus x fatigue map: the prior, with each slot corrected by the user's own check-ins up to now once it
+        has CALIBRATE_MIN of them (majority of the check-ins and the prior counted twice; a tie keeps the prior)."""
+        out = []
+        for s in self.prior_map:
+            a, b = hm_to_min(s["start"]), hm_to_min(s["end"])
+            obs = [checkin_levels(c) for c in self.checkins if parse_ts(c["at"]) <= self.now and a <= hm_to_min(c["at"][11:16]) < b]
+            if len(obs) < self.CALIBRATE_MIN:
+                out.append(s)
+                continue
+            pick = {}
+            for i, k in enumerate(("focus", "fatigue")):
+                votes = [o[i] for o in obs] + [s[k], s[k]]
+                best = max(set(votes), key=votes.count)
+                pick[k] = s[k] if votes.count(best) == votes.count(s[k]) else best
+            out.append(dict(s, **pick, calibrated_from=len(obs)))
+        return out
+
     def state_slot(self, hm: str) -> dict[str, Any] | None:
         m = hm_to_min(hm)
         for s in self.state_map:
@@ -264,11 +351,18 @@ class World:
         return None
 
     # ------------------------------------------------------------------ outbox and sharing (mock)
+    SEND_DELAY_MIN = 10  # an approved mail waits this long before it counts as sent, so it can still be taken back
+
+    def _source(self) -> str:
+        ev = getattr(self, "current_event", None)
+        return ev["id"] if ev else ""
+
     def send_mail(self, mail: dict[str, Any]) -> str:
         with self._lock:
             box = self._read_json(self.outbox_path, [])
             mid = f"out_{len(box) + 1:03d}"
-            box.append(dict(mail, id=mid, sent_at=self.now.strftime(FMT)))
+            box.append(dict(mail, id=mid, approved_at=self.now.strftime(FMT), event_id=self._source(),
+                            sent_at=(self.now + timedelta(minutes=self.SEND_DELAY_MIN)).strftime(FMT)))
             self._write_json(self.outbox_path, box)
             return mid
 
@@ -276,31 +370,101 @@ class World:
         with self._lock:
             rows = self._read_json(self.shared_path, [])
             sid = f"share_{len(rows) + 1:03d}"
-            rows.append(dict(item, id=sid, shared_at=self.now.strftime(FMT)))
+            rows.append(dict(item, id=sid, shared_at=self.now.strftime(FMT), event_id=self._source()))
             self._write_json(self.shared_path, rows)
             return sid
+
+    def revoke(self, row: dict[str, Any]) -> None:
+        """Take a share back where it was made (the mock keeps only the record)."""
+
+    def undo_sent(self, event_id: str) -> dict[str, int]:
+        """Take back what the approval on this event sent: mail still in its send window is cancelled, shares are
+        revoked. 'late' counts mail that already went out and cannot be taken back."""
+        got = {"mail": 0, "share": 0, "late": 0}
+        stamp = self.now.strftime(FMT)
+        with self._lock:
+            box = self._read_json(self.outbox_path, [])
+            for m in box:
+                if m.get("event_id") == event_id and not m.get("cancelled_at"):
+                    if self.now < parse_ts(m["sent_at"]):
+                        m["cancelled_at"] = stamp
+                        got["mail"] += 1
+                    else:
+                        got["late"] += 1
+            rows = self._read_json(self.shared_path, [])
+            for r in rows:
+                if r.get("event_id") == event_id and not r.get("revoked_at"):
+                    self.revoke(r)
+                    r["revoked_at"] = stamp
+                    got["share"] += 1
+            if got["mail"]:
+                self._write_json(self.outbox_path, box)
+            if got["share"]:
+                self._write_json(self.shared_path, rows)
+        return got
 
     def sent_mail(self) -> list[dict[str, Any]]:
         """Mail the user sent: their sent box plus what the agent sent with approval, up to now."""
         rows = self.sent + self._read_json(self.outbox_path, [])
-        return [m for m in rows if parse_ts(m["sent_at"]) <= self.now]
+        return [m for m in rows if parse_ts(m["sent_at"]) <= self.now and not m.get("cancelled_at")]
 
     def add_dm(self, text: str, who: str = "user") -> dict[str, Any]:
         """A DM line at the world's clock (the scenario time in a replay): the user's, or ATOM's when who="atom"."""
         line = {"ts": self.now.strftime(FMT), "from": who, "text": text}
-        self.conversation.append(line)
+        with self._lock:
+            self.conversation.append(line)
+            with open(self.dm_path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(line, ensure_ascii=False) + "\n")
         return line
+
+    def _dm_lines(self) -> list[dict[str, Any]]:
+        if not self.dm_path.exists():
+            return []
+        return [json.loads(x) for x in self.dm_path.read_text(encoding="utf-8").splitlines() if x.strip()]
 
     def dm_history(self, hours: int = 24) -> list[dict[str, Any]]:
         """What the user said in the DM within the last `hours`."""
         return [c for c in self.conversation if timedelta(0) <= self.now - parse_ts(c["ts"]) <= timedelta(hours=hours)]
 
+    def thread_of(self, mail: dict[str, Any]) -> list[dict[str, Any]]:
+        """Earlier mail on this mail's thread: the same sender, sharing the subject's terms, received before it."""
+        ts = terms(mail["subject"])
+        return [m for m in self.inbox if m["id"] != mail["id"] and mail_addr(m["from"]) == mail_addr(mail["from"])
+                and m["received_at"] < mail["received_at"] and shares(ts, m["subject"])]
+
+    def _thread_text(self, mail: dict[str, Any], reply: dict[str, Any]) -> str:
+        return " ".join([reply["subject"], reply.get("body", "")] + [m["subject"] + " " + m.get("body", "") for m in self.thread_of(mail)])
+
     def reply_to(self, mail: dict[str, Any]) -> dict[str, Any] | None:
-        """The user's reply to this sender on the same thread within 7 days, if one was sent by now."""
-        tags = subject_tags(mail["subject"])
-        return next((s for s in reversed(self.sent_mail()) if mail_addr(s["to"]) == mail_addr(mail["from"])
-                     and self.now - parse_ts(s["sent_at"]) <= timedelta(days=7) and shares(terms(mail["subject"]), s["subject"])
-                     and (not tags or tags & subject_tags(s["subject"]))), None)
+        """The user's reply on this mail's thread within 7 days, sent by now: to the same sender, sharing the subject's
+        terms, and not about another project (a name such as [KSBMB] or BK21 the thread never mentioned; the sender's
+        domain counts as mentioned, so KCBS from pc@kcbs-example.org is the same thread)."""
+        new = markers(mail["subject"] + " " + mail.get("body", ""))
+        for s in reversed(self.sent_mail()):
+            if mail_addr(s["to"]) != mail_addr(mail["from"]) or self.now - parse_ts(s["sent_at"]) > timedelta(days=7) \
+                    or not shares(terms(mail["subject"]), s["subject"]):
+                continue
+            if new <= markers(self._thread_text(mail, s) + " " + mail_addr(mail["from"]).upper()):
+                return s
+        return None
+
+    def news(self, mail: dict[str, Any], reply: dict[str, Any]) -> list[str]:
+        """What this mail says that its thread had not: a correction word, or a date or time not named before."""
+        text = mail["subject"] + " " + mail.get("body", "")
+        word = CHANGE_RE.search(text)
+        return ([word.group(0)] if word else []) + sorted(facts(text) - facts(self._thread_text(mail, reply)))
+
+    # ------------------------------------------------------------------ the user's answer to a stall question
+    def note_reply(self, asked: dict[str, Any] | None, text: str) -> None:
+        """'5 자료를 읽는 중' (or saying so) to a stall question: that task is not asked about again today."""
+        if asked and asked.get("type") == "activity.stall" and READING_RE.search(text or ""):
+            p = self.run_dir / "reading.json"
+            rows = self._read_json(p, {})
+            rows[asked["payload"].get("task_id", "")] = self.today()
+            self._write_json(p, rows)
+
+    def reading(self, task_id: str) -> bool:
+        return self._read_json(self.run_dir / "reading.json", {}).get(task_id) == self.today()
 
     def said_done(self, task: dict[str, Any]) -> dict[str, Any] | None:
         """The user's latest DM line in 24 hours that names the task and says it is done."""

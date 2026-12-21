@@ -52,9 +52,8 @@ class LiveWorld(World):
         self.activity = self._read_json(self.activity_path, [])
         self.inbox_path = self.run_dir / "inbox.json"
         self.inbox = self._read_json(self.inbox_path, [])  # only mail that arrived while ATOM was watching
-        # the sample world's sent box and DM lines belong to the personas, not to this user
-        # shortcut: DM lines stay in memory, so a restart forgets them; persist them if that matters
-        self.sent, self.conversation = [], []
+        # the sample world's sent box and DM lines belong to the personas, not to this user; this run's DM lines are kept
+        self.sent, self.conversation = [], self._dm_lines()
 
     # ------------------------------------------------------------------ time
     def set_event(self, event: dict[str, Any]) -> None:
@@ -199,6 +198,16 @@ class LiveWorld(World):
                "task_id": task_id, "from": snap["from"], "to": self.clock().strftime(FMT), "edited_chars": edited,
                "source": "블록에 연결된 Drive 파일의 글자 수 변화 (내용은 저장하지 않음)"}
         with self._lock:
+            # finishing-stage loop (scoring.completion_stall): days in a row, up to today, with only small edits
+            days = self._read_json(self.run_dir / "edit_days.json", {})
+            mine = days.setdefault(task_id, {})
+            day = self.clock().date()
+            mine[day.isoformat()] = max(mine.get(day.isoformat(), 0), edited)
+            self._write_json(self.run_dir / "edit_days.json", days)
+            streak, small = 0, max(30, snap["chars"] * 0.03)
+            while 0 < mine.get((day - timedelta(days=streak)).isoformat(), 0) <= small:
+                streak += 1
+            rec.update(pattern="small_revisions" if streak else "other", edit_days=streak)
             self.activity = [a for a in self.activity if a["id"] != rec["id"]] + [rec]
             self._write_json(self.activity_path, self.activity)
         return rec
@@ -213,20 +222,39 @@ class LiveWorld(World):
                 if t.get("file") and path in (t["file"], t["title"], snap_name):
                     fid = self._file_id(t)
                     break
-        delivered, note = False, ""
+        delivered, note, perm = False, "", ""
         if not fid:
             note = "Drive 파일을 찾지 못해 기록만 남김"
         elif "@" not in to:
             note = "받는 사람이 메일 주소가 아니라서 기록만 남김"
         else:
-            self.google.share_file(fid, to, str(item.get("message", "")))
+            perm = self.google.share_file(fid, to, str(item.get("message", "")))
             delivered = True
         with self._lock:
             rows = self._read_json(self.shared_path, [])
             sid = f"share_{len(rows) + 1:03d}"
-            rows.append(dict(item, id=sid, shared_at=self.clock().strftime(FMT), file_id=fid, delivered=delivered, note=note))
+            rows.append(dict(item, id=sid, shared_at=self.clock().strftime(FMT), file_id=fid, delivered=delivered, note=note,
+                             permission_id=perm, event_id=self._source()))
             self._write_json(self.shared_path, rows)
         return sid if delivered else f"{sid}, {note}"
+
+    def refresh_sent(self) -> None:
+        """The user's own replies from the Gmail sent box (7 days), so a mail they already answered is not raised again."""
+        if not self.gmail:
+            return
+        have = {m["gmail_id"]: m for m in self.sent}
+        rows = []
+        for i in self.gmail.list_ids("in:sent newer_than:7d", 50):
+            if i not in have:
+                g = self.gmail.get(i)
+                have[i] = {"id": g["id"], "gmail_id": i, "to": g.get("to", ""), "subject": g["subject"], "sent_at": g["received_at"], "body": g["body"]}
+            rows.append(have[i])
+        with self._lock:
+            self.sent = rows
+
+    def revoke(self, row: dict[str, Any]) -> None:
+        if row.get("delivered") and row.get("permission_id"):
+            self.google.delete_permission(row["file_id"], row["permission_id"])
 
 
 class Collector:
@@ -265,10 +293,14 @@ class Collector:
             log.warning("calendar read failed: %s", e)
             return out
 
-        if self.day_start <= hm < self.day_end and self._once(f"day.start:{today}", now):
+        in_day = (self.day_start <= hm < self.day_end) if self.day_start < self.day_end else (hm >= self.day_start or hm < self.day_end)
+        if in_day and self._once(f"day.start:{today}", now):
             out.append(self._event(now, "day.start", {"date": today}))
 
         # boundaries: held items whose wait is over come back here (World.attach_holds)
+        wake = w.profile.get("sleep", {}).get("end")
+        if wake and wake <= hm and self._once(f"sleep.end:{today}", now):
+            out.append(self._event(now, "sleep.end", {"date": today}))
         if w.profile.get("work_hours", {"start": "08:30"})["start"] <= hm and self._once(f"work.start:{today}", now):
             out.append(self._event(now, "work.start", {"date": today}))
         for e in cal["primary"]:
@@ -304,6 +336,13 @@ class Collector:
             key = f"{today}:{b['start']}:{b['task_id']}"
             if 0 < start - m <= self.lead_min and self._once("upcoming:" + key, now):
                 out.append(self._event(now, "block.upcoming", {"task_id": b["task_id"], "start": b["start"], "date": today}))
+            if task.get("file") and end <= m < end + 60 and self._once("end:" + key, now):
+                try:  # after the block: three days in a row of small edits is the finishing-stage loop
+                    act = w.activity_for(b["task_id"])
+                    if act and act["edit_days"] >= 3:
+                        out.append(self._event(now, "task.polishing", {"task_id": b["task_id"], "file": act["file"], "edit_days": act["edit_days"]}))
+                except GoogleError as e:
+                    log.warning("drive read failed for %s: %s", b["task_id"], e)
             if not (start <= m < end) or not task.get("file"):
                 continue
             try:
@@ -319,6 +358,7 @@ class Collector:
         try:
             baseline = self.state["mail_seen"] is None
             seen = set(self.state["mail_seen"] or [])
+            w.refresh_sent()
             for mail in w.new_mail(seen, baseline):
                 out.append(self._event(now, "message.received", {"message_id": mail["id"]}))
             if w.gmail:
@@ -333,8 +373,10 @@ class Collector:
             if 0 < left <= self.reminder_hours and self._once(f"reminder:{t['id']}:{t['due']}", now):
                 out.append(self._event(now, "reminder.due", {"task_id": t["id"], "due": t["due"]}))
 
-        if hm >= self.day_end and f"day.start:{today}" in self.state["fired"] and self._once(f"day.end:{today}", now):
-            out.append(self._event(now, "day.end", {"date": today}))
+        end_day = (now - timedelta(days=1)).strftime("%Y-%m-%d") if self.day_start > self.day_end and hm < self.day_start else today
+        end_ready = (hm >= self.day_end) if self.day_start < self.day_end else (self.day_end <= hm < self.day_start)
+        if end_ready and f"day.start:{end_day}" in self.state["fired"] and self._once(f"day.end:{end_day}", now):
+            out.append(self._event(now, "day.end", {"date": end_day}))
 
         w._write_json(self.path, self.state)
         return out

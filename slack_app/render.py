@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from proactive_agent.world import SCOPE_LABELS
+
 from .bridge import Approval
 
 LABEL = {"write_calendar": "하루 배치 캘린더에 쓰기", "send_email": "메일 보내기", "share_file": "파일 공유하기"}
@@ -65,6 +67,10 @@ def _action_text(a: dict[str, Any]) -> str:
     return f"*{name}*\n```{args}```"
 
 
+EDITABLE = {"send_email": [("to", "받는 사람", False), ("subject", "제목", False), ("body", "본문", True)],
+            "share_file": [("to", "받는 사람", False), ("message", "함께 보낼 말", True)]}
+
+
 def approval_blocks(a: Approval) -> list[dict[str, Any]]:
     blocks = [_section(_action_text(x)) for x in a.actions]
     note = a.actions[0].get("description") if a.actions else ""
@@ -76,7 +82,23 @@ def approval_blocks(a: Approval) -> list[dict[str, Any]]:
         {"type": "button", "action_id": "atom_reject", "style": "danger", "value": a.event_id,
          "text": {"type": "plain_text", "text": "거절"}},
     ]})
+    if len(a.actions) == 1 and a.actions[0]["name"] in EDITABLE:
+        blocks[-1]["elements"].insert(1, {"type": "button", "action_id": "atom_edit", "value": a.event_id,
+                                          "text": {"type": "plain_text", "text": "고쳐서 승인"}})
     return blocks
+
+
+def edit_modal(event_id: str, action: dict[str, Any], channel: str, ts: str) -> dict[str, Any]:
+    """The waiting mail or share with its fields open for changes; submitting approves the changed version."""
+    blocks = []
+    for key, label, multi in EDITABLE[action["name"]]:
+        el: dict[str, Any] = {"type": "plain_text_input", "action_id": "text", "multiline": multi}
+        if action["args"].get(key):
+            el["initial_value"] = str(action["args"][key])
+        blocks.append({"type": "input", "block_id": key, "label": {"type": "plain_text", "text": label}, "element": el})
+    return {"type": "modal", "callback_id": "atom_edit_submit", "private_metadata": f"{event_id}|{channel}|{ts}",
+            "title": {"type": "plain_text", "text": "고쳐서 승인"}, "submit": {"type": "plain_text", "text": "승인하기"},
+            "close": {"type": "plain_text", "text": "취소"}, "blocks": blocks}
 
 
 def approval_fallback(a: Approval) -> str:
@@ -104,5 +126,12 @@ def reject_modal(event_id: str, channel: str, ts: str) -> dict[str, Any]:
             "type": "input", "block_id": "reason", "optional": True,
             "label": {"type": "plain_text", "text": "이유 (적어 주시면 다음부터 반영합니다)"},
             "element": {"type": "plain_text_input", "action_id": "text", "multiline": True},
+        }, {
+            "type": "input", "block_id": "scope", "optional": True,
+            "label": {"type": "plain_text", "text": "어디까지 적용할까요"},
+            "hint": {"type": "plain_text", "text": "고르지 않으면 이유에 적힌 말로 정합니다"},
+            "element": {"type": "static_select", "action_id": "pick",
+                        "placeholder": {"type": "plain_text", "text": "이유를 보고 정하기"},
+                        "options": [{"text": {"type": "plain_text", "text": label}, "value": scope} for scope, label in SCOPE_LABELS.items()]},
         }],
     }

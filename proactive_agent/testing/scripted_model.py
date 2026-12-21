@@ -17,7 +17,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMe
 from langchain_core.outputs import ChatGeneration, ChatResult
 
 from ..middleware import event_of, last_event
-from ..world import BOUNDARY, World
+from ..world import BOUNDARY, World, strip_scope
 
 
 def _tc(name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -178,7 +178,7 @@ class ScriptedTestModel(BaseChatModel):
                 body = f"안녕하세요, {w.profile['name']}입니다. 요청하신 내용은 기한 전에 제출하겠습니다. 감사합니다."
                 return AIMessage(content=text, tool_calls=[_tc("send_email", {"to": msg["from"], "subject": "Re: " + msg["subject"], "body": body})])
             if "send_email" in R and R["send_email"]["status"] == "error" and "edit_file" not in R:
-                reason = R["send_email"]["raw"].split("reason:", 1)[-1].strip() or "행정 메일 답장은 직접 쓴다"
+                reason = strip_scope(R["send_email"]["raw"].split("reason:", 1)[-1]) or "행정 메일 답장은 직접 쓴다"
                 line = f"- 행정 메일 답장은 직접 쓴다 (사용자: \"{reason}\") | 출처: {ev['id']} 승인 거절 | 확인: {date} | 종류: 직접 말함 | 상태: 후보\n"
                 return AIMessage(content="", tool_calls=[_tc("edit_file", {"file_path": "/memories/preferences.md", "old_string": "## 거절 이력\n", "new_string": "## 거절 이력\n" + line})])
             if "send_email" in R:

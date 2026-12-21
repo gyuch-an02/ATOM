@@ -129,3 +129,9 @@ class GoogleClient:
         res = self._check(self.session.post(f"{DRIVE}/files/{quote(file_id, safe='')}/permissions", params=params, timeout=20,
                                             json={"type": "user", "role": role, "emailAddress": email}), "Drive 공유")
         return res.json().get("id", "")
+
+    def delete_permission(self, file_id: str, permission_id: str) -> None:
+        res = self.session.delete(f"{DRIVE}/files/{quote(file_id, safe='')}/permissions/{quote(permission_id, safe='')}",
+                                  params={"supportsAllDrives": "true"}, timeout=20)
+        if res.status_code not in (200, 204, 404):  # already gone is fine
+            self._check(res, "Drive 공유 거두기")

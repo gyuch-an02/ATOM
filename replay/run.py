@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT))
 
 from proactive_agent.graph import build_agent  # noqa: E402
 from proactive_agent.middleware import drop_handled  # noqa: E402
-from proactive_agent.world import World, parse_ts  # noqa: E402
+from proactive_agent.world import World, parse_ts, reject_message  # noqa: E402
 
 
 def event_message(ev: dict) -> HumanMessage:
@@ -72,7 +72,7 @@ def main() -> None:
             d = ev["payload"]
             decision = {"type": d["decision"]}
             if d["decision"] == "reject":
-                decision["message"] = d.get("message", "")
+                decision["message"] = reject_message(d.get("message", ""), d.get("scope"))
             cfg = {"configurable": {"thread_id": threads[target]}}
             res = agent.invoke(Command(resume={"decisions": [decision]}), cfg)
             pending[target] = bool(res.get("__interrupt__"))
@@ -88,6 +88,7 @@ def main() -> None:
                            "evidence_ok": True, "message": "", "model": world.model_name})
                 print(f"  {ev['id']:5s} skip   (no open question on {target})")
                 continue
+            world.note_reply(by_id[target], ev["payload"].get("text", ""))
             thread = threads[target]
             threads[ev["id"]] = thread
             msg = reply_message(ev)

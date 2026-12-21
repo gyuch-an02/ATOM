@@ -11,10 +11,10 @@
 
 | 이벤트 | 종류 | seo_jiwon | jeong_woojin |
 |---|---|---|---|
-| e04 | activity.stall | ask: 지금 학위논문 3장 초안 작업을 앞두고 잠시 멈춰 있는 것 같아요. 현재 컨디션과 집중력이 높은 시간대라 일의 성격과는 잘 맞… | silent |
-| e05 | user.reply | act: 알려주셔서 고마워요. 랩 미팅 코멘트처럼 결과를 '저산소가 바꾼 것(C1 vs C2)'과 '억제제가 되돌린 것(C2 vs C3… | skip |
-| e10 | message.received | act: 학과 행정실에서 **12월 24일(목) 17:00까지 연말 휴가 계획서 제출** 안내 메일이 왔어요. 지금 바로 처리해야 하는… | silent |
-| e12 | task.polishing | act: 공동저자 공유용 실험 보고서(`report/experiment_report.md`)가 사흘째 작은 수정만 이어지고 있어서, 이… | silent |
+| e04 | activity.stall | ask: 지원님, 지금 학위논문 3장 초안 작업을 하시는 시간인데 잠시 글쓰기가 멈춰 있는 듯해서, 지금 흐름에 맞게 도와드릴 수 있도… | silent |
+| e05 | user.reply | act: 말씀해 주셔서 고마워요, 지원님. 지난 랩 미팅에서 지도교수님이 짚어 주신 것처럼 '저산소가 바꾼 것'과 '억제제가 되돌린 것… | skip |
+| e10 | message.received | act: 학과 행정실에서 12월 24일(목)까지 연말 휴가 계획서를 제출하라는 안내 메일이 왔어요. 지금 바로 흐름을 끊을 만큼 급한 … | silent |
+| e12 | task.polishing | act: 공동저자 공유용 실험 보고서(`report/experiment_report.md`)를 지금 상태로 공유하실 수 있게 공동저자분… | silent |
 
 ## seo_jiwon
 

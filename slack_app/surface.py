@@ -14,11 +14,11 @@ import logging
 import re
 from typing import Any, Callable
 
-from proactive_agent.world import rejection_scope
+from proactive_agent.world import SCOPE_LABELS, rejection_scope
 
 from . import commands, memory, views
 from .bridge import Approval, Bridge, Result, Say
-from .render import approval_blocks, approval_fallback, reject_modal, resolved_blocks, sections, to_mrkdwn, undo_blocks
+from .render import approval_blocks, approval_fallback, edit_modal, reject_modal, resolved_blocks, sections, to_mrkdwn, undo_blocks
 
 log = logging.getLogger("atom.slack")
 OUTPUT_RE = re.compile(r"/outputs/[\w./-]+\.md")
@@ -159,9 +159,14 @@ class Surface:
             text = commands.due_alert(world)
             if text:
                 self.post_card(text)
+            state = commands.state_card(world)
+            if state:
+                self.post_card(state, [("atom_state_open", "지금 상태 알려 주기", "state")])
             q = commands.progress_question(world)
         elif ev["type"] == "day.end":
             q = commands.day_question(world)
+        if not q and not ev["type"].startswith("user."):
+            q = commands.block_question(world)
         if q:
             ts = self.client.chat_postMessage(channel=self.channel, text=q["text"].strip("*"), blocks=views.checkin_blocks(q))["ts"]
             self.checkins[ts] = q
@@ -226,13 +231,22 @@ class Surface:
     def on_reject_click(self, event_id: str, trigger_id: str, channel: str, ts: str) -> None:
         self.client.views_open(trigger_id=trigger_id, view=reject_modal(event_id, channel, ts))
 
-    def on_reject(self, event_id: str, reason: str) -> None:
-        # say back how far ATOM will carry this rejection, read from the reason (proactive_agent.world.SCOPE_RULES)
-        reach = rejection_scope(reason)[1] + " 적용"
-        self._decide(event_id, "reject", reason, f"🚫 거절함{': ' + reason if reason else ''} ({reach})")
+    def on_reject(self, event_id: str, reason: str, scope: str | None = None) -> None:
+        # say back how far ATOM will carry this rejection: the scope picked in the window, or read from the reason
+        reach = (SCOPE_LABELS.get(scope or "") or rejection_scope(reason)[1]) + " 적용"
+        self._decide(event_id, "reject", reason, f"🚫 거절함{': ' + reason if reason else ''} ({reach})", scope)
 
-    def _decide(self, event_id: str, decision: str, message: str, outcome: str) -> None:
-        r = self.bridge.decide(event_id, decision, message)
+    def on_edit_click(self, event_id: str, trigger_id: str, channel: str, ts: str) -> None:
+        actions = self.bridge.actions.get(event_id)
+        if actions and self.bridge.pending.get(event_id):
+            self.client.views_open(trigger_id=trigger_id, view=edit_modal(event_id, actions[0], channel, ts))
+
+    def on_edit(self, event_id: str, args: dict[str, str]) -> None:
+        self._decide(event_id, "edit", "", "✅ 고쳐서 승인함, 실행했습니다", edited=args)
+
+    def _decide(self, event_id: str, decision: str, message: str, outcome: str, scope: str | None = None,
+                edited: dict[str, str] | None = None) -> None:
+        r = self.bridge.decide(event_id, decision, message, scope, edited)
         card = self.cards.pop(event_id, None)
         tools = self.card_tools.pop(event_id, [])
         if r is None:
@@ -241,19 +255,28 @@ class Surface:
         if card:
             ts, blocks = card
             done = resolved_blocks(blocks, outcome)
-            if decision == "approve" and "write_calendar" in tools:  # a written plan can be taken back
+            if decision in ("approve", "edit") and {"write_calendar", "send_email", "share_file"} & set(tools):  # each can be taken back
                 self.applied[event_id] = (ts, done)
                 done = done + undo_blocks(event_id)
             self.client.chat_update(channel=self.channel, ts=ts, text=outcome, blocks=done)
         self.show(r)
 
     def on_undo(self, event_id: str) -> None:
-        n = self.bridge.undo(event_id)
+        got = self.bridge.undo(event_id)
         card = self.applied.pop(event_id, None)
-        if n is None:
-            self._post(event_id, "_되돌릴 배치가 없습니다. 이미 되돌렸거나 이미 지난 칸입니다._")
+        if got is None:
+            self._post(event_id, "_되돌릴 것이 없습니다. 이미 되돌렸거나 이미 지난 칸입니다._")
             return
-        outcome = "되돌림: 하루 배치 캘린더를 이 승인 전으로 돌렸습니다" + (f" (이전 칸 {n}개 복원)" if n else "")
+        parts = []
+        if got["plan"] is not None:
+            parts.append("하루 배치 캘린더를 이 승인 전으로 돌렸습니다" + (f" (이전 칸 {got['plan']}개 복원)" if got["plan"] else ""))
+        if got["mail"]:
+            parts.append("메일 보내기를 취소했습니다")
+        if got["share"]:
+            parts.append("파일 공유를 거뒀습니다")
+        if got["late"]:
+            parts.append(f"메일은 승인 뒤 {self.bridge.world.SEND_DELAY_MIN}분이 지나 이미 보냈으므로 되돌리지 못했습니다")
+        outcome = "되돌림: " + ", ".join(parts)
         if card:
             ts, blocks = card
             self.client.chat_update(channel=self.channel, ts=ts, text=outcome, blocks=resolved_blocks(blocks, outcome))

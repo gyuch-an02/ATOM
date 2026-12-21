@@ -1,6 +1,6 @@
 """Deterministic scoring the agent calls as tools: state cells, Eisenhower, day placement,
-stall risk and state fit. Numbers follow the PRD (chapters 9 and 10); the calibration that
-needs two weeks of data is replaced by each user's sample state map."""
+stall risk and state fit. Numbers follow the PRD (chapters 9 and 10). The state map starts from the
+onboarding prior (or a persona sample) and World.state_map corrects each slot with the user's own check-ins."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from datetime import timedelta, datetime
 from typing import Any
 
 from .onboarding import PREF_LABEL
-from .world import World, hm_to_min, min_to_hm, parse_ts
+from .world import World, checkin_levels, hm_to_min, min_to_hm, parse_ts
 
 # ------------------------------------------------------------------ state grid
 FIT = {  # task type -> cell -> fit (PRD 10.2)
@@ -29,8 +29,7 @@ def cell_of(focus: str, fatigue: str) -> str:
 def state_from_checkin(c: dict[str, Any]) -> dict[str, str]:
     """PRD 9.5: fatigue high if KSS >= 7 or mental fatigue >= 6; low if KSS <= 4 and fatigue <= 3.
     Focus (before calibration): high if self-rated focus >= 5, low if <= 3."""
-    fatigue = "high" if c["kss"] >= 7 or c["mental_fatigue"] >= 6 else "low" if c["kss"] <= 4 and c["mental_fatigue"] <= 3 else "mid"
-    focus = "high" if c["focus"] >= 5 else "low" if c["focus"] <= 3 else "mid"
+    focus, fatigue = checkin_levels(c)
     return {"focus": focus, "fatigue": fatigue, "cell": cell_of(focus, fatigue)}
 
 
@@ -60,14 +59,17 @@ def plan_day(world: World, date: str) -> dict[str, Any]:
     open_tasks.sort(key=lambda t: (not t["_eis"]["important"], not t["_eis"]["urgent"], t["due"]))
     remaining = {t["id"]: int(t.get("estimate_min", 60) * 1.0) for t in open_tasks}
     blocks: list[dict[str, Any]] = []
-    start_of_day = max(hm_to_min("08:40"), hm_to_min(now.strftime("%H:%M")) + 10) if now.strftime("%Y-%m-%d") == date else hm_to_min("08:40")
+    work = world.profile.get("work_hours", {"start": "08:30", "end": "19:00"})
+    work_start = hm_to_min(work["start"]) + 10
+    work_end = hm_to_min(work["end"])
+    start_of_day = max(work_start, hm_to_min(now.strftime("%H:%M")) + 10) if now.strftime("%Y-%m-%d") == date else work_start
     for slot in world.state_map:
         if slot.get("meal"):
             continue
         s, e = max(hm_to_min(slot["start"]), start_of_day), hm_to_min(slot["end"])
-        if e <= s or s >= hm_to_min("19:00"):
+        if e <= s or s >= work_end:
             continue
-        e = min(e, hm_to_min("19:00"))
+        e = min(e, work_end)
         cell = cell_of(slot["focus"], slot["fatigue"])
         # carve out fixed events
         cursor = s
@@ -170,7 +172,8 @@ def completion_stall(world: World, task_id: str) -> dict[str, Any]:
     task = world.task(task_id) or {}
     perf = world.profile["dims"]["perfectionism_concern"] / 100
     looping = bool(act) and act.get("pattern") == "small_revisions" and act.get("edit_days", 0) >= 3
-    complete = task.get("completeness", 0) >= 0.85
+    # a progress check-in answers in buckets; 75% is the last one before done, so it counts as finishing
+    complete = task.get("completeness", 0) >= 0.85 or task.get("progress", 0) >= 75
     hint = "share" if looping and complete and perf >= 0.6 else "silent"
     return {"task_id": task_id, "completeness": task.get("completeness"), "edit_days": act.get("edit_days") if act else 0,
             "perfectionism_concern": int(perf * 100), "decision_hint": hint,
@@ -198,26 +201,51 @@ def check_fit(world: World) -> dict[str, Any]:
         return {"mismatch": False, "state": st, "fit": fit, "evidence_ids": [ck["id"], target["id"]]}
     end_m = hm_to_min(target["end"])
     s0 = hm_to_min(now_hm)
-    review = next((t for t in world.visible_tasks() if t["status"] == "open" and t["type"] == "반복" and t["id"] != task.get("id")), None)
-    swap = [{"start": min_to_hm(s0), "end": min_to_hm(s0 + 30), "title": "휴식", "cell": "휴식", "changed": True}]
-    if review:
-        swap.append({"start": min_to_hm(s0 + 30), "end": min_to_hm(end_m), "title": review["title"], "cell": "반복", "changed": True, "task_id": review["id"]})
+    rest_end = min(s0 + 30, end_m)
+    if rest_end <= s0:
+        return {"mismatch": False, "state": st, "reason": "지금 칸에 남은 시간이 없음", "evidence_ids": [ck["id"], target["id"]]}
+    review = next((t for t in world.visible_tasks() if t["status"] == "open" and t["type"] == "반복"
+                   and t["id"] != task.get("id") and parse_ts(t["due"]) >= world.now and not world.said_done(t)), None)
+    swap = [{"start": min_to_hm(s0), "end": min_to_hm(rest_end), "title": "휴식", "cell": "휴식", "changed": True}]
+    if review and rest_end < end_m:
+        swap.append({"start": min_to_hm(rest_end), "end": min_to_hm(end_m), "title": review["title"], "cell": "반복", "changed": True, "task_id": review["id"]})
     # keep the agent's other blocks today, so the write replaces only this window
     keep = [{"start": e["start"], "end": e["end"], "title": e["title"], "cell": e.get("private", {}).get("cell", ""), "changed": True, "task_id": e.get("task_id")}
             for e in events if e["calendar"] == "day-plan" and hm_to_min(e["start"]) >= end_m]  # earlier blocks stay as the record
     tomorrow = (world.now + timedelta(days=1)).strftime("%Y-%m-%d")
-    peak = next((s for s in world.state_map if cell_of(s["focus"], s["fatigue"]) == "창의"), None)
+    tom_fixed = [e for e in world.events_on(tomorrow) if e["calendar"] == "primary" and e.get("fixed")]
     moved_block = None
-    if ttype == "창의" and peak:
-        dur = min(end_m - hm_to_min(target["start"]), hm_to_min(peak["end"]) - hm_to_min(peak["start"]))
-        moved_block = {"date": tomorrow, "start": peak["start"], "end": min_to_hm(hm_to_min(peak["start"]) + dur), "title": task.get("title", target["title"]),
-                       "cell": "창의", "changed": True, "task_id": task.get("id")}
+    peak_start = None
+    if ttype == "창의":
+        want_dur = end_m - hm_to_min(target["start"])
+        for s in world.state_map:
+            if s.get("meal") or cell_of(s["focus"], s["fatigue"]) != "창의":
+                continue
+            cur, se = hm_to_min(s["start"]), hm_to_min(s["end"])
+            pieces = []
+            for f in sorted(tom_fixed, key=lambda f: f["start"]):
+                fs, fe = hm_to_min(f["start"]), hm_to_min(f["end"])
+                if fe <= cur or fs >= se:
+                    continue
+                if fs > cur:
+                    pieces.append((cur, fs))
+                cur = max(cur, fe)
+            if cur < se:
+                pieces.append((cur, se))
+            fit_piece = next(((ps, pe) for ps, pe in pieces if pe - ps >= 30), None)
+            if fit_piece:
+                ps, pe = fit_piece
+                dur = min(want_dur, pe - ps)
+                peak_start = min_to_hm(ps)
+                moved_block = {"date": tomorrow, "start": peak_start, "end": min_to_hm(ps + dur),
+                               "title": task.get("title", target["title"]), "cell": "창의", "changed": True, "task_id": task.get("id")}
+                break
     # the user's own event stays in their calendar: shown beside the proposal, never written
     own = [{"start": target["start"], "end": target["end"], "title": target["title"], "cell": "내 일정", "changed": False}] \
         if target["calendar"] == "primary" else []
     proposed = sorted(keep + swap + own, key=lambda b: b["start"]) + ([moved_block] if moved_block else [])
-    moved = {"date": tomorrow, "start": peak["start"] if peak else None, "title": target["title"],
-             "note": f"다음 창의 칸(내일 {peak['start']})으로 이동" if moved_block else "옮길 창의 칸 없음",
+    moved = {"date": tomorrow, "start": peak_start, "title": target["title"],
+             "note": f"다음 창의 칸(내일 {peak_start})으로 이동" if moved_block else "옮길 창의 칸 없음",
              "user_calendar_event_kept": target["id"] if target["calendar"] == "primary" else None}
     return {"mismatch": True, "state": st, "fit": fit, "current_block": {"id": target["id"], "title": target["title"], "start": target["start"], "end": target["end"]},
             "proposed_blocks": proposed, "moved": moved, "evidence_ids": [ck["id"], target["id"]] + ([review["id"]] if review else [])}

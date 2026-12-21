@@ -203,7 +203,7 @@ def main() -> None:
         if run_dir.exists() and not args.keep:
             shutil.rmtree(run_dir)
         world = World(user, run_dir)
-    bridge = Bridge(world, args.model)
+    bridge = Bridge(world, args.model, persist=True)  # approvals still waiting survive a restart
 
     app = App(token=os.environ["SLACK_BOT_TOKEN"])
     channel = app.client.conversations_open(users=owner)["channel"]["id"]
@@ -261,24 +261,33 @@ def main() -> None:
         return (f"사용자 {user}, 모델 {world.model_name}, {progress}"
                 + (f", 승인 대기 {', '.join(waiting)}" if waiting else ""))
 
+    def safe_action(what: str, work) -> None:
+        try:
+            work()
+        except Exception:
+            log.exception("%s failed", what)
+            dm_say(text=f"_{what} 처리 중 오류가 나서 끝내지 못했습니다. 잠시 뒤 다시 시도해 주세요. 자세한 내용은 실행 로그에 남겼습니다._")
+        finally:
+            surface.refresh_home()
+
     @app.action("atom_approve")
     def approve(ack, body):
         ack()
         if body["user"]["id"] == owner:
-            surface.on_approve(body["actions"][0]["value"])
+            safe_action("승인", lambda: surface.on_approve(body["actions"][0]["value"]))
 
     @app.action("atom_reject")
     def reject(ack, body):
         ack()
         if body["user"]["id"] == owner:
-            surface.on_reject_click(body["actions"][0]["value"], body["trigger_id"],
-                                    body["channel"]["id"], body["message"]["ts"])
+            safe_action("거절 창 열기", lambda: surface.on_reject_click(body["actions"][0]["value"], body["trigger_id"],
+                                                                      body["channel"]["id"], body["message"]["ts"]))
 
     @app.action("atom_undo")
     def undo(ack, body):
         ack()
         if body["user"]["id"] == owner:
-            surface.on_undo(body["actions"][0]["value"])
+            safe_action("되돌리기", lambda: surface.on_undo(body["actions"][0]["value"]))
 
     @app.view("atom_reject_reason")
     def reject_reason(ack, body, view):
@@ -286,8 +295,26 @@ def main() -> None:
         if body["user"]["id"] != owner:
             return
         event_id = view["private_metadata"].split("|")[0]
-        reason = (view["state"]["values"]["reason"]["text"].get("value") or "").strip()
-        surface.on_reject(event_id, reason)
+        values = view["state"]["values"]
+        reason = (values["reason"]["text"].get("value") or "").strip()
+        scope = ((values.get("scope", {}).get("pick") or {}).get("selected_option") or {}).get("value")
+        safe_action("거절", lambda: surface.on_reject(event_id, reason, scope))
+
+    @app.action("atom_edit")
+    def edit_click(ack, body):
+        ack()
+        if body["user"]["id"] == owner:
+            safe_action("고쳐서 승인 창 열기", lambda: surface.on_edit_click(body["actions"][0]["value"], body["trigger_id"],
+                                                                        body["channel"]["id"], body["message"]["ts"]))
+
+    @app.view("atom_edit_submit")
+    def edit_submit(ack, body, view):
+        ack()
+        if body["user"]["id"] != owner:
+            return
+        event_id = view["private_metadata"].split("|")[0]
+        args = {k: (v["text"].get("value") or "").strip() for k, v in view["state"]["values"].items()}
+        safe_action("고쳐서 승인", lambda: surface.on_edit(event_id, args))
 
     @app.event("message")
     def on_message(event, say):
@@ -372,6 +399,19 @@ def main() -> None:
         if body["user"]["id"] == owner:
             app.client.views_open(trigger_id=body["trigger_id"], view=views.task_modal(world))
 
+    @app.action("atom_state_open")
+    def state_open(ack, body):
+        ack()
+        if body["user"]["id"] == owner:
+            app.client.views_open(trigger_id=body["trigger_id"], view=views.state_modal())
+
+    @app.view("atom_state_submit")
+    def state_submit(ack, body, view):
+        ack()
+        if body["user"]["id"] == owner:
+            text = views.state_from_modal(view["state"]["values"])
+            surface.handle_dm(None, lambda: respond(text, dm_say))
+
     @app.action("atom_notes_open")
     def notes_open(ack, body):
         ack()
@@ -427,12 +467,12 @@ def main() -> None:
         if body["user"]["id"] != owner:
             ack()
             return
-        title, due, minutes, kind = views.task_from_modal(view["state"]["values"])
+        title, due, minutes, kind, importance = views.task_from_modal(view["state"]["values"])
         if parse_ts(due) <= world.clock():
             ack(response_action="errors", errors={"due": f"지금({world.clock():%m/%d %H:%M})보다 뒤로 골라 주세요."})
             return
         ack()
-        t = world.add_task(title, due, minutes, kind)
+        t = world.add_task(title, due, minutes, kind, importance)
         surface.post_card(commands.add_task_reply(t), [("atom_plan_now", "계획 짜기", "plan"), ("atom_task_open", "할 일 추가", "task")])
         surface.refresh_home()
 
@@ -485,9 +525,9 @@ def main() -> None:
         def loop() -> None:
             stop = threading.Event()
             while not stop.wait(args.pace):
-                if any(bridge.pending.values()):
-                    continue  # wait for the person to approve or reject
-                if not play_next():
+                if any(bridge.pending.values()) or bridge.open_questions:
+                    continue  # wait for the person to approve, reject or answer
+                if play_next() is None:
                     return
         threading.Thread(target=loop, daemon=True).start()
 

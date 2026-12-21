@@ -6,7 +6,7 @@
 git clone https://github.com/langchain-ai/agent-chat-ui.git
 cd agent-chat-ui
 git checkout 0d21f7ff4c45287797e876dc6d8b150b6f277b1e
-git apply ../proactive-agent/ui/agent-chat-ui-korean.patch
+git apply ../ATOM/ui/agent-chat-ui-korean.patch
 pnpm install
 printf "NEXT_PUBLIC_API_URL=http://127.0.0.1:2024\nNEXT_PUBLIC_ASSISTANT_ID=agent\n" > .env.local
 pnpm dev

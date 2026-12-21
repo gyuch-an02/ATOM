@@ -53,6 +53,7 @@ DUE_OFFSETS = (7, 3, 1, 0)  # KAIROS reminders, D-7/3/1/0
 DAY = [("good", "잘 풀렸어요"), ("ok", "무난했어요"), ("scattered", "집중이 잘 안 됐어요"), ("drained", "많이 지쳤어요")]
 DAY_OBS = {"good": (4, 2), "ok": (3, 3), "scattered": (2, 3), "drained": (2, 5)}
 PROGRESS = [(str(p), f"{p}%") for p in (0, 25, 50, 75, 100)]
+BLOCK = [("done", "다 했어요"), ("half", "절반쯤 했어요"), ("no", "못 했어요")]
 REACTANCE_HIGH = 70  # old CAP: a user who wants to be left alone gets one check-in a day (the evening one)
 
 
@@ -161,6 +162,38 @@ def progress_question(world: World) -> dict[str, Any] | None:
     return None
 
 
+def block_question(world: World) -> dict[str, Any] | None:
+    """Did a planned block happen (old checkin.py): a day-plan block of a task that ended in the last three hours,
+    asked after the last part of a split task, once per block. A user who resists interventions gets one a day."""
+    sent = _sent(world)["sent"]
+    if world.profile.get("dims", {}).get("reactance", 0) >= REACTANCE_HIGH \
+            and any(k.startswith("block:") and v == world.today() for k, v in sent.items()):
+        return None
+    now = hm_to_min(world.now.strftime("%H:%M"))
+    today = [b for b in world.calendar()["day-plan"] if b["date"] == world.today()
+             and (b.get("task_id") or b.get("private", {}).get("task_id"))]
+    for b in sorted(today, key=lambda b: b["end"]):
+        tid = b.get("task_id") or b["private"]["task_id"]
+        if not 0 <= now - hm_to_min(b["end"]) <= 180 or any((o.get("task_id") or o["private"].get("task_id")) == tid
+                                                              and o["start"] >= b["end"] for o in today):
+            continue
+        t = world.task(tid)
+        key = f"block:{b['id']}:{tid}:{hm_to_min(b['end']) - hm_to_min(b['start'])}"
+        if t and t["status"] != "done" and key not in sent:
+            _mark(world, "sent", key, world.today())
+            return {"key": key, "options": BLOCK, "text": f"*{b['start']}–{b['end']}에 계획한 ‘{t['title']}’, 하셨나요?*"}
+    return None
+
+
+def state_card(world: World) -> str | None:
+    """The morning state check-in (PRD: a choice check-in in the morning), once a day; not for a user who resists."""
+    key = f"state:{world.today()}"
+    if world.profile.get("dims", {}).get("reactance", 0) >= REACTANCE_HIGH or key in _sent(world)["sent"]:
+        return None
+    _mark(world, "sent", key, world.today())
+    return "지금 상태를 알려 주시면 오늘 배치를 그 상태에 맞춰 볼게요."
+
+
 def day_question(world: World) -> dict[str, Any] | None:
     key = f"day:{world.today()}"
     if key in _sent(world)["sent"]:
@@ -180,14 +213,27 @@ def answer_checkin(world: World, value: str) -> str:
         # assumption: the old 1-5 scale maps to 1-9 as 2x-1, and fatigue stands in for sleepiness (the old check had none)
         world.add_checkin(2 * b - 1, 2 * b - 1, 2 * f - 1)
         return "알려 주셔서 고마워요. 오늘 컨디션으로 기록해 두었어요." + (" 내일은 피로가 남아 있다고 보고 시작할게요." if b >= 4 else "")
-    t = world.task(key.split(":")[1])
+    t = world.task(key.split(":")[2] if key.startswith("block:") else key.split(":")[1])
     if not t or t["status"] == "done":
         return "그 일은 이미 목록에 없어요."
+    if key.startswith("block:"):
+        if choice == "no":
+            return f"괜찮아요. ‘{t['title']}’은(는) 다음 계획에 다시 넣을게요."
+        spent = int(key.split(":")[3]) // (1 if choice == "done" else 2)
+        if choice == "done" and spent >= t.get("estimate_min", 60):
+            world.complete_task(t["id"])
+            return f"`{t['id']}` {t['title']}을(를) 끝난 일로 적었어요."
+        # a block that was a share of longer work leaves the rest; it does not close the task
+        t["estimate_min"] = max(5, t.get("estimate_min", 60) - spent)
+        world.save_tasks()
+        return (f"오늘 몫을 {'끝내셨네요' if choice == 'done' else '절반쯤 하셨네요'}. ‘{t['title']}’ 남은 시간을 {t['estimate_min']}분으로 "
+                f"고쳐 두었어요. 다 끝났으면 `완료 {t['id']}` 라고 보내 주세요.")
     if choice == "100":
         world.complete_task(t["id"])
         return f"`{t['id']}` {t['title']}을(를) 끝난 일로 적었어요."
     t.setdefault("estimate", t.get("estimate_min", 60))
     t["estimate_min"] = max(5, round(t["estimate"] * (100 - int(choice)) / 100 / 5) * 5)
+    t["progress"] = int(choice)
     world.save_tasks()
     return f"‘{t['title']}’ 남은 시간을 {t['estimate_min']}분으로 고쳐 두었어요. 다음 계획에 반영할게요."
 

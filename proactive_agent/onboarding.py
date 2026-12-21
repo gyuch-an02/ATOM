@@ -283,7 +283,7 @@ def prior_state_map(profile: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _tone_line(profile: dict[str, Any], when: str) -> str:
-    return f"- {profile['style']['tone']} | 출처: 온보딩 33번 | 확인: {when} | 상태: 확정"
+    return f"- {profile['style']['tone']} | 출처: 온보딩 33번 | 확인: {when} | 종류: 직접 말함 | 상태: 확정"
 
 
 def seed_memories(user_dir: Path, profile: dict[str, Any]) -> None:
@@ -293,7 +293,15 @@ def seed_memories(user_dir: Path, profile: dict[str, Any]) -> None:
     mem.mkdir(parents=True, exist_ok=True)
     idx = mem / "index.md"
     if not idx.exists():
-        idx.write_text(f"# {profile['name']}\n\n- [선호](preferences.md)\n", encoding="utf-8")
+        idx.write_text(f"# {profile['name']}\n\n- [나에 대해](about.md)\n- [선호](preferences.md)\n", encoding="utf-8")
+    about = mem / "about.md"
+    if not about.exists():
+        about.write_text(
+            f"# 나에 대해\n\n"
+            f"- {profile['role']} | 출처: 온보딩 | 확인: {when} | 종류: 직접 말함 | 상태: 확정\n"
+            f"- 목표: {profile['goal']} | 출처: 온보딩 | 확인: {when} | 종류: 직접 말함 | 상태: 확정\n",
+            encoding="utf-8",
+        )
     prefs = mem / "preferences.md"
     if not prefs.exists():
         prefs.write_text(f"# 선호\n\n## 말투\n{_tone_line(profile, when)}\n\n## 거절 이력\n", encoding="utf-8")
@@ -440,7 +448,10 @@ def _parse_item(item: Item) -> Callable[[str], tuple[bool, Any]]:
             return True, None
         ts = _times(t)
         if len(ts) == 1:
-            ts.append(min_to_hm(hm_to_min(ts[0]) + 120))
+            end_m = hm_to_min(ts[0]) + 120
+            if end_m >= 24 * 60:
+                return False, "하루 안에서 끝나는 2시간짜리 구간을 '10-12'처럼 적거나 '건너뛰기'라고 적어 주세요."
+            ts.append(min_to_hm(end_m))
         if len(ts) != 2 or (hm_to_min(ts[1]) - hm_to_min(ts[0])) != 120:
             return False, "2시간짜리 구간을 '10-12'처럼 적거나 '건너뛰기'라고 적어 주세요."
         return True, {"start": ts[0], "end": ts[1]}

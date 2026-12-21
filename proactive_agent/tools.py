@@ -11,7 +11,7 @@ from typing import Any, Literal
 from langchain_core.tools import StructuredTool
 
 from . import scoring
-from .world import DATA, World, hm_to_min, parse_ts
+from .world import DATA, REPLY_RE, World, hm_to_min, mail_kind, parse_ts
 
 GATED = ("write_calendar", "send_email", "share_file")
 REACTANCE_HIGH = 70  # onboarding reactance score from which optional notices back off after a rejection
@@ -98,7 +98,7 @@ def make_tools(world: World) -> list[StructuredTool]:
         m = world.message(message_id)
         if not m:
             return _j({"error": "없는 메시지"})
-        task = world.task(m.get("task_id", "")) if m.get("task_id") else None
+        task = world.task(m.get("task_id", "")) if m.get("task_id") else world.task(f"t_{message_id}")
         if task is None and not m.get("due"):
             # a notice that moves one of the user's work events today or tomorrow: tell it, no task
             days = [world.today(), (world.now + timedelta(days=1)).strftime("%Y-%m-%d")]
@@ -111,13 +111,19 @@ def make_tools(world: World) -> list[StructuredTool]:
                            "evidence_ids": [message_id] + [e["id"] for e in hit]})
         due_assumed = None
         if task is None:
-            if not m.get("due"):  # real mail carries no due field: assume the end of the next day and say so
+            due = m.get("due")
+            if not due:  # real mail carries no due field: assume the end of the next day and say so
                 nxt = world.now + timedelta(days=1)
-                due_assumed = m["due"] = nxt.strftime("%Y-%m-%dT18:00")
+                due = due_assumed = nxt.strftime("%Y-%m-%dT18:00")
             task = {"id": f"t_{message_id}", "title": m["subject"].replace(" 안내", "").replace(" 요청", ""), "type": "반복",
-                    "importance": 0.3, "due": m["due"], "estimate_min": 30, "status": "open",
+                    "importance": 0.3, "due": due, "estimate_min": 30, "status": "open",
                     "created_at": m["received_at"], "source": message_id}
+            if due_assumed:
+                task["_due_assumed"] = due_assumed
             world.tasks.append(task)
+            world.save_tasks()
+        elif not m.get("due"):
+            due_assumed = task.get("_due_assumed") or task.get("due")
         eis = scoring.eisenhower(task, world.now)
         slot = None
         busy = [e for e in world.events_on(world.today()) if e["calendar"] == "primary" and e.get("fixed")]
@@ -140,10 +146,12 @@ def make_tools(world: World) -> list[StructuredTool]:
         backoff = re_score >= REACTANCE_HIGH and bool(recent) and task["due"][:10] != world.today()
         hint = {"decision_hint": "batch_only", "reason": f"개입 반발 {re_score}이고 {recent[-1]['event_id']}에서 거절한 지 48시간이 안 됐으며 오늘 마감이 아님: 묶음 칸에만 넣고 알리지 않음"} \
             if backoff else {"decision_hint": "notify"}
-        prior = {"prior_reply": {k: sent.get(k) for k in ("id", "sent_at", "subject", "body")},
-                 "change_note": "이미 회신한 스레드인데 정정이나 변경이 담긴 메일임: 회신 내용과 비교해 무엇이 바뀌었는지 확인하고 다시 판단할 것"} if sent else {}
+        prior = {"prior_reply": {k: sent.get(k) for k in ("id", "sent_at", "subject", "body")}, "new_in_thread": world.news(m, sent),
+                 "change_note": "이미 회신한 스레드에 새 내용(정정 표현이나 처음 나온 날짜, 시각)이 담긴 메일임: prior_reply와 비교해 "
+                                "실제로 바뀐 것이 있으면 그것만 알리고, 같은 내용을 다시 말하는 것뿐이면 침묵할 것"} if sent else {}
+        reply_expected = bool(REPLY_RE.search(m["subject"] + " " + m.get("body", "")))
         return _j({"message_id": message_id, "task_id": task["id"], "eisenhower": eis, "batch_slot": slot,
-                   "draft_reply_allowed": draft_allowed, **hint, **prior,
+                   "draft_reply_allowed": draft_allowed, "reply_expected": reply_expected, **hint, **prior,
                    **({"due_assumed": due_assumed, "note": "메일에 마감이 적혀 있지 않아 다음 날 18:00으로 가정함. 사용자에게 가정이라고 밝힐 것"} if due_assumed else {}),
                    "preference_note": None if draft_allowed else "/memories/preferences.md: 행정 메일 답장은 직접 쓴다",
                    "evidence_ids": [message_id, task["id"], "state_map"] + ([] if draft_allowed else ["/memories/preferences.md"])
@@ -154,7 +162,7 @@ def make_tools(world: World) -> list[StructuredTool]:
         scope, until = r.get("rejection_scope", "kind"), r.get("rejection_until")
         if scope == "event" or (until and world.now > parse_ts(until)):
             return False
-        cat, mine = r.get("rejected_category"), m.get("category")
+        cat, mine = r.get("rejected_category"), mail_kind(m)
         return scope != "kind" or not cat or not mine or cat == mine
 
     def add_to_batch_slot(task_id: str, date: str, start: str, end: str) -> str:
@@ -219,9 +227,14 @@ def make_tools(world: World) -> list[StructuredTool]:
         plan_id = f"plan_{world.current_event['id'] if world.current_event else 'x'}"
         # re-read the user's calendar at the moment of writing: an approval can come after a meeting was added
         fixed = [e for e in world.calendar(fresh=True)["primary"] if e.get("fixed")]
-        clash = [b for b in blocks if b.get("cell") not in ("고정", "내 일정") and any(
+        writable = [b for b in blocks if b.get("cell") not in ("고정", "내 일정") and b.get("changed", True)]
+        clash = [b for b in writable if any(
             e["date"] == (b.get("date") or date) and b["start"] < e["end"] and e["start"] < b["end"] for e in fixed)]
-        ids = world.write_day_plan(date, [b for b in blocks if b not in clash], plan_id)
+        remaining = [b for b in blocks if b not in clash]
+        if clash and not any(b not in clash for b in writable):
+            return ("승인을 기다리는 사이 제안한 칸이 모두 내 캘린더와 겹치게 되어 기존 배치를 그대로 두었습니다: "
+                    + ", ".join(f"{b['start']}–{b['end']} {b['title']}" for b in clash) + ". 다시 계획해 주세요.")
+        ids = world.write_day_plan(date, remaining, plan_id)
         note = (" 승인을 기다리는 사이 내 캘린더와 겹치게 된 칸은 쓰지 않았습니다: "
                 + ", ".join(f"{b['start']}–{b['end']} {b['title']}" for b in clash) + ". 다시 계획해 주세요.") if clash else ""
         return f"{date} 하루 배치 캘린더에 {len(ids)}개 칸을 반영했습니다.{note}"

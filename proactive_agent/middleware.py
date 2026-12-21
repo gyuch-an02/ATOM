@@ -21,7 +21,7 @@ from langchain.agents.middleware import AgentMiddleware, AgentState, hook_config
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from .tools import GATED
-from .world import BOUNDARY, CHANGE_RE, World, content_key, hm_to_min, rejection_scope
+from .world import BOUNDARY, World, content_key, hm_to_min, mail_kind, rejection_scope, strip_scope
 
 EVENT_RE = re.compile(r"\[event\]\s*(\{.*\})", re.S)
 TIMESTAMP_ONLY = {"synced_at", "etag", "updated"}
@@ -36,7 +36,9 @@ def protected_until(world: World, ev: dict[str, Any]) -> tuple[str, str] | None:
     """(until, reason) when now is sleep, a fixed work event, or personal time (a personal event or outside work hours)."""
     sleep = world.profile.get("sleep", {"start": "23:00", "end": "07:30"})
     m = hm_to_min(world.now.strftime("%H:%M"))
-    if (m >= hm_to_min(sleep["start"]) or m < hm_to_min(sleep["end"])) and ev["type"] != "day.end":
+    ss, se = hm_to_min(sleep["start"]), hm_to_min(sleep["end"])
+    in_sleep = (m >= ss or m < se) if ss > se else (ss <= m < se)
+    if in_sleep and ev["type"] != "day.end":
         return _next_at(world, sleep["end"]), f"수면 보호 시간({sleep['start']}–{sleep['end']}), 끝나면 다시 판단"
     if ev["type"] in NOT_INTERRUPTING:
         return None
@@ -122,6 +124,9 @@ def run_gates(world: World, ev: dict[str, Any]) -> dict[str, Any] | None:
     done = handled(world, ev)
     if done:
         return done
+    if t == "activity.stall" and world.reading(p.get("task_id", "")):
+        return {"decision": "silent", "gate": "handled", "reason": "오늘 이 과제는 자료를 읽거나 생각을 정리하는 중이라고 답함",
+                "evidence_ids": [ev["id"], p.get("task_id", "")]}
     # 4. protection: hold until the window ends, then a boundary event brings it back
     prot = protected_until(world, ev)
     if prot:
@@ -153,8 +158,9 @@ def handled(world: World, ev: dict[str, Any]) -> dict[str, Any] | None:
             return {"decision": "silent", "gate": "handled", "reason": f"{said['ts'][11:]} DM에서 이미 했다고 말함: {said['text']}", "evidence_ids": [ev["id"], task["id"]]}
     mail = world.message(p.get("message_id", "")) if t == "message.received" else None
     sent = world.reply_to(mail) if mail else None
-    # a reply sent after this mail answered it; an earlier reply does not cover a correction that came later
-    if sent and (sent["sent_at"] >= mail["received_at"] or not CHANGE_RE.search(mail["subject"] + " " + mail.get("body", ""))):
+    # a reply sent after this mail answered it; an earlier reply does not cover a mail that brings something new
+    # (a correction word, or a date or time the thread never named)
+    if sent and (sent["sent_at"] >= mail["received_at"] or not world.news(mail, sent)):
         return {"decision": "silent", "gate": "handled", "reason": f"보낸 편지함에 {sent['sent_at'][11:]} 회신({sent['subject']})이 있음", "evidence_ids": [ev["id"], mail["id"]]}
     return None
 
@@ -192,6 +198,20 @@ class EventGateMiddleware(AgentMiddleware):
         self.world.set_event(ev)  # every call: a resumed thread gets its own clock back
         if any(isinstance(m, AIMessage) for m in msgs[idx + 1:]):
             return None  # the gates run only before the first model call of an event
+        updated_msg = None
+        if ev["type"] in BOUNDARY and not ev.get("payload", {}).get("held"):
+            attached = self.world.attach_holds(ev)
+            if attached.get("payload", {}).get("held"):
+                attached = drop_handled(self.world, attached)
+                if attached.get("payload", {}).get("held"):
+                    ev = attached
+                    self.world.set_event(ev)
+                    orig = msgs[idx]
+                    updated_msg = HumanMessage(
+                        id=orig.id,
+                        content="[event] " + json.dumps(ev, ensure_ascii=False),
+                        additional_kwargs={**(orig.additional_kwargs or {}), "event": ev},
+                    )
         gate = run_gates(self.world, ev)
         key = f'{ev["type"]}:{json.dumps(ev.get("payload", {}), sort_keys=True, ensure_ascii=False)}'
         if ev["type"] not in ("user.reply", "user.decision", "user.message"):
@@ -208,7 +228,7 @@ class EventGateMiddleware(AgentMiddleware):
                             "message": "", "model": self.world.model_name})
             self.world.gated_events.add(ev["id"])
             return {"jump_to": "end"}
-        return None
+        return {"messages": [updated_msg]} if updated_msg is not None else None
 
 
 class DecisionAuditMiddleware(AgentMiddleware):
@@ -266,7 +286,11 @@ class DecisionAuditMiddleware(AgentMiddleware):
             kind, label = rejection_scope(rejected_reason or "")
             until = {"today": f"{self.world.today()}T23:59", "later": (self.world.now + timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M")}.get(kind)
             m = self.world.message(ev.get("payload", {}).get("message_id", "")) if ev["type"] == "message.received" else None
-            scope = {"rejection_scope": kind, "rejection_until": until, "rejected_category": (m or {}).get("category")}
+            if m is None and ev["type"] in BOUNDARY:
+                m = next((self.world.message(h.get("payload", {}).get("message_id", ""))
+                          for h in ev.get("payload", {}).get("held", []) if h.get("type") == "message.received"), None)
+            scope = {"rejection_scope": kind, "rejection_until": until, "rejected_category": mail_kind(m) if m else None}
+            rejected_reason = strip_scope(rejected_reason or "")
             pref = self.world.memories_dir / "preferences.md"
             tag = f"출처: {ev['id']} 승인 거절"
             edited = any(tc["name"] in ("edit_file", "write_file") and "preferences" in json.dumps(tc["args"], ensure_ascii=False) for tc in calls)

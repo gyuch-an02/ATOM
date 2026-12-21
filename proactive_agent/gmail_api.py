@@ -86,7 +86,7 @@ class GmailClient:
         sender = h.get("from", "")
         bulk = ("list-unsubscribe" in h or h.get("precedence", "").lower() in ("bulk", "list", "junk")
                 or bool(NOREPLY.search(parseaddr(sender)[1])) or any(l in labels for l in ("CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS")))
-        return {"id": f"mail_{m['id']}", "gmail_id": m["id"], "thread_id": m.get("threadId", ""), "from": sender,
+        return {"id": f"mail_{m['id']}", "gmail_id": m["id"], "thread_id": m.get("threadId", ""), "from": sender, "to": h.get("to", ""),
                 "subject": h.get("subject", "(제목 없음)"), "received_at": when.strftime("%Y-%m-%dT%H:%M"),
                 "body": body[:BODY_LIMIT] + (" …(이하 생략)" if len(body) > BODY_LIMIT else ""), "bulk": bulk, "source": "gmail"}
 

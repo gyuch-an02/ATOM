@@ -198,8 +198,11 @@ def test_home_tab_task_modal_and_memory_export(tmp_path):
     values = {"title": {"val": {"value": " 초록 다듬기 "}}, "duration": {"val": {"selected_option": {"value": "90"}}},
               "due_day": {"val": {"selected_date": "2026-12-23"}}, "due": {"val": {"selected_time": "17:00"}},
               "level": {"val": {"selected_option": {"value": "low"}}}}
-    title, due, minutes, kind = views.task_from_modal(values)
-    t = w.add_task(title, due, minutes, kind)
+    title, due, minutes, kind, importance = views.task_from_modal(values)
+    assert importance == 0.6  # 보통 unless picked
+    values["importance"] = {"val": {"selected_option": {"value": "0.8"}}}
+    assert views.task_from_modal(values)[4] == 0.8
+    t = w.add_task(title, due, minutes, kind, importance)
     assert (t["title"], t["due"], t["estimate_min"], t["type"]) == ("초록 다듬기", "2026-12-23T17:00", 90, "반복")
     assert World("seo_jiwon", w.run_dir).task(t["id"])  # kept in the run, read back by a resumed run
     surface.export_memory()

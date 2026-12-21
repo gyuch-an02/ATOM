@@ -90,6 +90,9 @@ class FakeGoogle:
         self.shared.append((fid, email, message))
         return "perm1"
 
+    def delete_permission(self, fid, perm):
+        self.shared = [s for s in self.shared if s[0] != fid] if perm == "perm1" else self.shared
+
 
 def pevent(id_, date, start, end, title, updated="u0"):
     return {"id": id_, "date": date, "start": start, "end": end, "title": title, "updated": updated, "private": {}, "description": ""}
@@ -140,7 +143,7 @@ def test_collector_fires_each_thing_once(tmp_path):
     g.cals["plan"] = [dict(pevent("b1", "2026-12-21", "10:00", "12:00", "3장"), private={"agent": "proactive", "task_id": t["id"]})]
     c = Collector(w)
     assert (c.day_start, c.day_end) == ("08:30", "21:00")  # from the profile's sleep 23:00-07:30
-    assert c.poll() == []
+    assert [e["type"] for e in c.poll()] == ["sleep.end"] and c.poll() == []  # what was held during sleep comes back
     set_time("08:31")
     assert [e["type"] for e in c.poll()] == ["day.start", "work.start"] and c.poll() == []
     set_time("09:35")
@@ -173,7 +176,7 @@ def test_calendar_changes_and_the_silence_gate(tmp_path):
     g, w, set_time = make(tmp_path, "2026-12-21T09:00")
     g.cals["primary"] = [pevent("p1", "2026-12-21", "13:00", "14:00", "랩 미팅")]
     c = Collector(w)
-    assert [e["type"] for e in c.poll()] == ["day.start", "work.start"]  # the first look is the baseline, no change events
+    assert [e["type"] for e in c.poll()] == ["day.start", "sleep.end", "work.start"]  # the first look is the baseline, no change events
     g.cals["primary"][0]["updated"] = "u1"  # saved again, nothing else changed
     set_time("09:05")
     evs = c.poll()
@@ -240,6 +243,49 @@ def test_share_goes_through_drive_only_with_a_file_and_an_address(tmp_path):
     assert "기록만" in w.share({"path": "없는 파일.md", "to": "coauthor@example.com", "message": ""})
     assert "기록만" in w.share({"path": "실험 보고서", "to": "공동저자", "message": ""})
     assert len(g.shared) == 1
+
+
+def test_three_days_of_small_edits_after_a_block_is_the_finishing_loop(tmp_path):
+    g, w, set_time = make(tmp_path, "2026-12-21T09:55")
+    t = w.add_task("실험 보고서", "2026-12-26T18:00", 120, file=LINK)
+    c = Collector(w)
+    found = []
+    for i, day in enumerate(("2026-12-21", "2026-12-22", "2026-12-23")):
+        g.cals["plan"].append(dict(pevent(f"b{i}", day, "10:00", "11:00", "보고서"), private={"agent": "proactive", "task_id": t["id"]}))
+        set_time("10:01", day)
+        c.poll()
+        g.files[DOC]["chars"] += 12  # a few words changed
+        set_time("11:05", day)
+        found += [e for e in c.poll() if e["type"] == "task.polishing"]
+    assert [(e["payload"]["task_id"], e["payload"]["edit_days"]) for e in found] == [(t["id"], 3)]
+
+
+def test_replies_in_the_gmail_sent_box_count_as_handled(tmp_path):
+    g, w, _ = make(tmp_path, "2026-12-21T16:40")
+
+    class Gmail:
+        def list_ids(self, query="", limit=30):
+            return ["s1"] if "in:sent" in query else []
+
+        def get(self, i):
+            return {"id": "mail_s1", "gmail_id": "s1", "from": "나 <me@example.com>", "to": "행정실 <office@example.ac.kr>",
+                    "subject": "Re: 장비 현황 제출 요청", "received_at": "2026-12-21T15:00", "body": "제출했습니다."}
+    w.gmail = Gmail()
+    w.refresh_sent()
+    w.inbox.append({"id": "mail_x", "from": "행정실 <office@example.ac.kr>", "subject": "장비 현황 제출 요청",
+                    "received_at": "2026-12-21T14:00", "body": "제출해 주세요."})
+    assert w.reply_to(w.message("mail_x"))["gmail_id"] == "s1"
+
+
+def test_a_live_share_is_taken_back_and_dm_lines_survive_a_restart(tmp_path):
+    g, w, _ = make(tmp_path)
+    w.add_task("학위논문 3장 초안", "2026-12-31T18:00", 240, file=LINK)
+    w.set_event({"id": "e12", "ts": "2026-12-21T08:35", "type": "task.polishing", "payload": {}})
+    w.share({"path": LINK, "to": "coauthor@example.com", "message": "초안입니다"})
+    assert w.undo_sent("e12")["share"] == 1 and g.shared == []
+    w.add_dm("공유는 내일 다시 할게요")
+    again = LiveWorld("seo_jiwon", w.run_dir, g, "primary", "plan", clock=w.clock, cache_seconds=0)
+    assert again.conversation[-1]["text"] == "공유는 내일 다시 할게요"
 
 
 def test_dm_commands(tmp_path):
@@ -322,3 +368,16 @@ def test_new_mail_becomes_an_event_and_bulk_mail_is_silenced_without_the_model(t
     assert (r.decision, r.gate, r.out) == ("silent", "prefilter", [])
     set_time("11:31")
     assert [e for e in c.poll() if e["type"] == "message.received"] == []  # each mail once
+
+
+def test_collector_handles_post_midnight_day_end(tmp_path):
+    g, w, set_time = make(tmp_path, "2026-12-21T11:05")
+    w.profile["sleep"] = {"start": "02:30", "end": "10:00"}
+    c = Collector(w)
+    assert (c.day_start, c.day_end) == ("11:00", "00:30")
+    assert "day.start" in [e["type"] for e in c.poll()]
+    set_time("23:30", "2026-12-21")
+    assert "day.end" not in [e["type"] for e in c.poll()]
+    set_time("00:35", "2026-12-22")
+    evs = [e for e in c.poll() if e["type"] == "day.end"]
+    assert len(evs) == 1 and evs[0]["payload"]["date"] == "2026-12-21"
