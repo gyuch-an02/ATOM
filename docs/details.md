@@ -258,3 +258,19 @@ tests/
 
 - 캘린더 연결은 `ATOM-XXXXXX` 일정을 만드는 방법으로 됩니다. Slack 이메일과 같은 주소라서 이 단계를 건너뛰려면, Slack 앱의 Bot Token Scopes에 `users:read`, `users:read.email` 을 추가하고 다시 설치합니다(`slack_app/manifest.yaml` 에는 들어 있음).
 - `--live` 는 가짜 Google 응답으로 테스트했고, 실제 계정으로 하루를 돌린 기록은 아직 없습니다.
+
+## 참고 문헌
+
+온보딩 문항과 개입 방식을 정할 때 참고한 연구입니다. 문항별 대응은 [README](../README.md#성향-파악과-문헌-근거)에 있습니다.
+
+- Chen, Gully, Eden (2001). Validation of a New General Self-Efficacy Scale. Organizational Research Methods 4(1), 62-83. doi:10.1177/109442810141004
+- Cohen, Kamarck, Mermelstein (1983). A Global Measure of Perceived Stress. Journal of Health and Social Behavior 24(4), 385-396. doi:10.2307/2136404
+- Gollwitzer, Sheeran (2006). Implementation Intentions and Goal Achievement: A Meta-analysis of Effects and Processes. Advances in Experimental Social Psychology 38, 69-119. doi:10.1016/S0065-2601(06)38002-1
+- Hong, Faedda (1996). Refinement of the Hong Psychological Reactance Scale. Educational and Psychological Measurement 56(1), 173-182. doi:10.1177/0013164496056001014
+- Iqbal, Bailey (2008). Effects of intelligent notification management on users and their tasks. CHI 2008, 93-102. doi:10.1145/1357054.1357070
+- Rice, Richardson, Tueller (2014). The Short Form of the Revised Almost Perfect Scale. Journal of Personality Assessment 96(3), 368-379. doi:10.1080/00223891.2013.838172
+- Roenneberg, Wirz-Justice, Merrow (2003). Life between Clocks: Daily Temporal Patterns of Human Chronotypes. Journal of Biological Rhythms 18(1), 80-90. doi:10.1177/0748730402239679
+- Spector, Jex (1998). Development of four self-report measures of job stressors and strain. Journal of Occupational Health Psychology 3(4), 356-367. doi:10.1037/1076-8998.3.4.356
+- Steel (2007). The nature of procrastination. Psychological Bulletin 133(1), 65-94. doi:10.1037/0033-2909.133.1.65
+- Steel (2010). Arousal, avoidant and decisional procrastinators: Do they exist? Personality and Individual Differences 48(8), 926-934. doi:10.1016/j.paid.2010.02.025
+- Tangney, Baumeister, Boone (2004). High Self-Control Predicts Good Adjustment, Less Pathology, Better Grades, and Interpersonal Success. Journal of Personality 72(2), 271-324. doi:10.1111/j.0022-3506.2004.00263.x
