@@ -64,6 +64,35 @@ DecisionAuditMiddleware (after_agent)
 | 채팅 화면 | `langgraph dev` + Agent Chat UI (한국어 패치, `ui/`) |
 | Slack DM | `slack_app/`: 같은 에이전트를 Slack에 연결. 승인 요청은 버튼, 질문의 답은 스레드 |
 
+## 상태 지도의 초기값
+
+쉬는 날의 수면 중간점 = 취침 시각 + 수면 길이 ÷ 2입니다. 쉬는 날에 주 평균보다 오래 자면 (쉬는 날 수면 − 주 평균 수면) ÷ 2를 뺍니다. 맑은 두 시간의 중심 = 11:00 + (보정한 중간점 − 04:00)이고, 38번에 답하면 그 시간대를 씁니다. 쉬는 날에 알람을 쓰면 신뢰도는 "낮음", 아니면 "보통"입니다.
+
+| 시간대 | 집중 | 피로 |
+|---|---|---|
+| 맑은 두 시간 | 높음 | 낮음 |
+| 그 밖의 오전 | 낮음 | 낮음 |
+| 점심(12~13시, 맑은 시간과 겹치면 그 뒤 한 시간) | 낮음 | 중간 |
+| 점심 뒤 한 시간 | 낮음 | 중간 |
+| 그 뒤 19시까지 | 중간 | 중간 |
+| 19시부터 | 낮음 | 높음 |
+
+## 이벤트 종류
+
+| 이벤트 | 뜻 |
+|---|---|
+| `day.start`, `day.end` | 하루 시작, 하루 마무리 |
+| `block.upcoming` | 블록 시작 전 |
+| `activity.stall` | 착수 정체 감지 |
+| `message.received` | 메일 도착 |
+| `state.checkin` | 상태 체크 |
+| `deadline.changed` | 마감 변경 |
+| `task.polishing` | 마무리 단계의 반복 수정 |
+| `reminder.due` | 알림 시각 |
+| `calendar.synced` | 캘린더 재수집 |
+| `user.message` | 사용자가 DM에 쓴 말 |
+| `calendar.ended`, `work.start`, `sleep.end` | 보류한 일을 다시 판단하는 시각 |
+
 ## 캘린더 (재생에서는 mock)
 
 `data/world/calendar.json` 에 캘린더가 둘 있습니다.
