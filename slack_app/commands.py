@@ -199,7 +199,14 @@ def day_question(world: World) -> dict[str, Any] | None:
     if key in _sent(world)["sent"]:
         return None
     _mark(world, "sent", key, world.today())
-    return {"key": key, "options": DAY, "text": "*오늘 하루 어떠셨어요?*"}
+    # mail that went to the batch slot without a word (back-off after a rejection) is named once, here
+    quiet = [c["args"] for r in world.final_log().values() if r.get("ts", "")[:10] == world.today() and r.get("decision") == "silent"
+             for c in r.get("calls", []) if c["name"] == "add_to_batch_slot"]
+    titles = [t["title"] for t in world.tasks if any(f'"{t["id"]}"' in a for a in quiet)]
+    note = f"오늘 따로 알리지 않고 묶음 칸에만 넣어 둔 메일이 {len(titles)}건 있어요: {', '.join(titles)}\n" if titles else ""
+    capped = sum(1 for r in world.final_log().values() if r.get("ts", "")[:10] == world.today() and r.get("gate") == "cap" and r.get("decision") == "silent")
+    note += f"하루 메시지 상한에 걸려 보내지 않은 그 시각의 알림이 {capped}건 있어요.\n" if capped else ""
+    return {"key": key, "options": DAY, "text": note + "*오늘 하루 어떠셨어요?*"}
 
 
 def answer_checkin(world: World, value: str) -> str:

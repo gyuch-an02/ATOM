@@ -84,7 +84,7 @@ class GoogleClient:
                     "end": e.strftime("%H:%M") if e.date() == s.date() else "23:59",
                     "title": it.get("summary", "(제목 없음)"), "updated": it.get("updated", ""),
                     "private": (it.get("extendedProperties") or {}).get("private") or {},
-                    "description": it.get("description", ""),
+                    "description": it.get("description", ""), "visibility": it.get("visibility", "default"),
                 })
             token = res.get("nextPageToken")
             if not token:

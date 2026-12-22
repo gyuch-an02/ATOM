@@ -25,6 +25,7 @@ from .world import BOUNDARY, World, content_key, hm_to_min, mail_kind, rejection
 
 EVENT_RE = re.compile(r"\[event\]\s*(\{.*\})", re.S)
 TIMESTAMP_ONLY = {"synced_at", "etag", "updated"}
+STALE_TOMORROW = ("block.upcoming", "activity.stall", "state.checkin")  # about this hour: carried to tomorrow they would mislead
 NOT_INTERRUPTING = ("day.start", "day.end") + BOUNDARY  # scheduled by the agent itself or re-judging held items
 def _next_at(world: World, hm: str) -> str:
     """The next time the clock reads hm, today or tomorrow."""
@@ -56,6 +57,13 @@ def protected_until(world: World, ev: dict[str, Any]) -> tuple[str, str] | None:
     if meeting:
         return f"{world.today()}T{meeting['end']}", f"{meeting['title']} 중({meeting['start']}–{meeting['end']}), 끝나면 다시 판단"
     return None
+
+
+def due_before(world: World, ev: dict[str, Any], until: str) -> bool:
+    """Would waiting until then miss the deadline this event is about (its own, its task's or its mail's)?"""
+    p = ev.get("payload", {})
+    due = p.get("due") or (world.task(p.get("task_id", "")) or {}).get("due") or (world.message(p.get("message_id", "")) or {}).get("due")
+    return bool(due) and due < until
 
 
 def _short(v: Any, n: int = 300) -> str:
@@ -97,13 +105,20 @@ def run_gates(world: World, ev: dict[str, Any]) -> dict[str, Any] | None:
     # 0. the user turned ATOM's own suggestions off. day.end only tidies memory, and an alarm the user set is not a suggestion.
     # shortcut: a muted boundary is held (quiet) or dropped (off) whole, with the items it carried; fine while mute is rare.
     muted = world.muted()
-    if muted and t != "day.end" and not (t == "reminder.due" and p.get("reminder_set_by") == "user"):
+    start = world.profile.get("work_hours", {"start": "08:30"})["start"]
+    own_alarm = t == "reminder.due" and p.get("reminder_set_by") == "user"
+    if muted and t != "day.end" and not own_alarm:
         if muted[0] == "quiet":
-            start = world.profile.get("work_hours", {"start": "08:30"})["start"]
             return {"decision": "hold", "gate": "mute", "reason": muted[1], "until": _next_at(world, start), "evidence_ids": [ev["id"]]}
         return {"decision": "silent", "gate": "mute", "reason": muted[1], "evidence_ids": [ev["id"]]}
     if t in BOUNDARY:
-        return None
+        # held items come back only into open time: a meeting that ends inside a personal event or after work hours
+        # passes them on to the next boundary. sleep.end is the wake-up boundary and delivers as before.
+        # shortcut: one held item whose deadline falls before then brings the whole batch out now; split it if that gets noisy
+        prot = protected_until(world, {"type": "held"}) if t != "sleep.end" else None
+        if prot and any(due_before(world, h, prot[0]) for h in p["held"]):
+            return None
+        return {"decision": "hold", "gate": "protect", "reason": prot[1], "until": prot[0], "evidence_ids": [ev["id"], "profile"]} if prot else None
     # 1. prefilter: timestamp-only re-collection and duplicates (no LLM)
     if t == "calendar.synced":
         changed = set(p.get("fields_changed", []))
@@ -136,11 +151,20 @@ def run_gates(world: World, ev: dict[str, Any]) -> dict[str, Any] | None:
         n = sum(1 for r in world.final_log().values()
                 if r.get("ts", "")[:10] == world.today() and "write_calendar" in r.get("gated", [])
                 and r.get("approval") == "approved" and r.get("event_type") != "day.start")
+        if n >= cap and t == "state.checkin":  # yesterday's state says nothing about tomorrow: kept for the state map only
+            return {"decision": "silent", "gate": "protect", "reason": f"오늘 재계획 {n}번으로 한도 도달, 체크인은 상태 지도에만 반영", "evidence_ids": [ev["id"], "profile"]}
         if n >= cap:
-            return {"decision": "hold", "gate": "protect", "reason": f"오늘 재계획 {n}번으로 한도 도달", "evidence_ids": [ev["id"], "profile"]}
+            return {"decision": "hold", "gate": "protect", "reason": f"오늘 재계획 {n}번으로 한도 도달, 다음 업무 시작에 다시 판단",
+                    "until": _next_at(world, start), "evidence_ids": [ev["id"], "profile"]}
     cap = world.profile.get("daily_message_cap")
-    if cap and t not in NOT_INTERRUPTING and delivered_today(world) >= cap:
-        return {"decision": "silent", "gate": "cap", "reason": f"오늘 보낸 메시지 {cap}건으로 하루 상한 도달", "evidence_ids": [ev["id"], "profile"]}
+    # over the cap nothing is dropped: it waits for the next working day (an alarm the user set is not ATOM's own message)
+    if cap and t not in NOT_INTERRUPTING and not own_alarm and delivered_today(world) >= cap \
+            and not due_before(world, ev, _next_at(world, start)):  # a deadline before the next working day still gets through
+        if t in STALE_TOMORROW:
+            return {"decision": "silent", "gate": "cap", "reason": f"오늘 보낸 메시지 {cap}건으로 하루 상한 도달, 내일은 의미가 없어 하루 끝에 건수만 알림",
+                    "evidence_ids": [ev["id"], "profile"]}
+        return {"decision": "hold", "gate": "cap", "reason": f"오늘 보낸 메시지 {cap}건으로 하루 상한 도달, 다음 업무 시작에 모아서 알림",
+                "until": _next_at(world, start), "evidence_ids": [ev["id"], "profile"]}
     return None
 
 
@@ -220,7 +244,8 @@ class EventGateMiddleware(AgentMiddleware):
         if mail:
             self.world.mark_seen(content_key(mail))
         if gate and gate.get("until"):
-            self.world.add_hold(ev, gate["until"], gate["reason"])
+            for h in ev.get("payload", {}).get("held") or [ev]:  # a held boundary puts its items back, not itself
+                self.world.add_hold(h, gate["until"], h.get("held_reason") or gate["reason"])
         if gate:
             self.world.log({"event_id": ev["id"], "event_type": ev["type"], "ts": ev["ts"], "decision": gate["decision"],
                             "approval": "none", "reason": gate["reason"], "evidence_ids": gate["evidence_ids"],
@@ -274,6 +299,12 @@ class DecisionAuditMiddleware(AgentMiddleware):
             reason, evidence = "record_decision 호출 없음", []
         known = self.world.known_ids()
         missing = [e for e in evidence if e not in known]
+        evidence_ok = bool(decision_call) and not missing
+        note = ""
+        if not evidence_ok and text.strip():  # a failed check is told, not only logged
+            note = ("근거 확인 실패: " + (f"인용한 근거({', '.join(missing)})를 기록에서 찾지 못했습니다." if missing else "이 판단의 근거가 기록되지 않았습니다.")
+                    + " 위 내용은 직접 확인해 주세요.")
+            text = f"{text}\n\n{note}"
         rejected_reason = None
         for tc in gated:
             r = results.get(tc["id"])
@@ -305,11 +336,11 @@ class DecisionAuditMiddleware(AgentMiddleware):
             pref.write_text(body, encoding="utf-8")
         self.world.log({
             "event_id": ev["id"], "event_type": ev["type"], "ts": ev["ts"], "decision": decision, "approval": approval,
-            "reason": reason, "evidence_ids": evidence, "evidence_ok": not missing, "missing_evidence": missing,
+            "reason": reason, "evidence_ids": evidence, "evidence_ok": evidence_ok, "missing_evidence": missing,
             "gate": None, "llm_called": True, "tools": [tc["name"] for tc in calls], "gated": [tc["name"] for tc in gated],
             "message": text, "model": self.world.model_name, "memory_fallback": memory_fallback, "usage": usage,
             "personal_overlap": overlap, **scope,
             "calls": [{"name": tc["name"], "args": _short(tc["args"]),
                        "result": _short(results[tc["id"]].content) if tc["id"] in results else None} for tc in calls],
         })
-        return None
+        return {"messages": [AIMessage(content=note)]} if note else None

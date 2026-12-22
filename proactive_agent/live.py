@@ -75,7 +75,10 @@ class LiveWorld(World):
                 m = TASK_TAG.search(e.get("description", ""))
                 tid = m.group(1) if m else by_title.get(e["title"])
                 ev = {"id": e["id"], "date": e["date"], "start": e["start"], "end": e["end"], "title": e["title"], "updated": e["updated"]}
-                if tid and self.task(tid):
+                if e.get("visibility") in ("private", "confidential") or "atom:personal" in e.get("description", ""):
+                    # the user marked it (Google's 비공개, or atom:personal in the description): the title stops here
+                    ev.update(title="개인 일정", fixed=True, scope="personal")
+                elif tid and self.task(tid):
                     ev["task_id"] = tid  # the user's own block for one of their tasks
                 else:
                     ev["fixed"] = True
@@ -282,6 +285,18 @@ class Collector:
         n = self.state["seq"][day] = self.state["seq"].get(day, 0) + 1
         return {"id": f"L{day}-{n:02d}", "ts": now.strftime(FMT), "type": type_, "payload": payload}
 
+    def _remind_at(self, due: datetime) -> datetime:
+        """reminder_hours before the deadline, or, when that moment is outside work hours (the gate would hold it past
+        the deadline), 30 minutes before the last work end ahead of it.
+        shortcut: a meeting in that half hour still holds it; look at the calendar here if that happens in use."""
+        at = due - timedelta(hours=self.reminder_hours)
+        work = self.world.profile.get("work_hours", {"start": "08:30", "end": "19:00"})
+        hm = at.strftime("%H:%M")
+        if work["start"] <= hm < work["end"]:
+            return at
+        day = at if hm >= work["end"] else at - timedelta(days=1)
+        return parse_ts(f"{day.strftime('%Y-%m-%d')}T{work['end']}") - timedelta(minutes=30)
+
     def poll(self) -> list[dict[str, Any]]:
         w = self.world
         now = w.clock()
@@ -370,7 +385,7 @@ class Collector:
         # the rule gate re-reads the task and stays silent if it is already done
         for t in w.tasks:
             left = (parse_ts(t["due"]) - now).total_seconds() / 3600
-            if 0 < left <= self.reminder_hours and self._once(f"reminder:{t['id']}:{t['due']}", now):
+            if left > 0 and now >= self._remind_at(parse_ts(t["due"])) and self._once(f"reminder:{t['id']}:{t['due']}", now):
                 out.append(self._event(now, "reminder.due", {"task_id": t["id"], "due": t["due"]}))
 
         end_day = (now - timedelta(days=1)).strftime("%Y-%m-%d") if self.day_start > self.day_end and hm < self.day_start else today

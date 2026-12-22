@@ -1,6 +1,6 @@
 """Turn a replay's decision log into readable execution records (input, evidence, tool calls, outcome).
 
-    python -m eval.records --runs records/runs/2026-12-21-hydrogen-1
+    python -m eval.records --runs records/runs/2026-12-22-hydrogen-1
 
 Writes records/README.md and one file per case under records/. The cases are fixed below so the
 same kinds always appear: an action applied after approval, a question, a rejection and what changed

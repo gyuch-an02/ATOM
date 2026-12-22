@@ -73,7 +73,7 @@ def test_personal_mailbox_stays_out_of_the_work_lane(seo):
     assert run_gates(at(seo, e["ts"]), e)["gate"] == "scope"
 
 
-def test_daily_cap_silences_after_the_limit(seo):
+def test_daily_cap_gates_after_the_limit(seo):
     at(seo, "2026-12-22T11:00")
     for i in range(seo.profile["daily_message_cap"]):
         seo.log({"event_id": f"m{i}", "ts": "2026-12-22T10:00", "decision": "act", "message": "알림"})
@@ -137,7 +137,7 @@ def test_audit_reads_message_text_from_content_blocks(seo):
     msgs = [HumanMessage(content="[event] " + json.dumps(e), additional_kwargs={"event": e}),
             AIMessage(content=[{"type": "text", "text": "어디에서 막혀 있나요?"}])]
     DecisionAuditMiddleware(at(seo, e["ts"])).after_agent({"messages": msgs})
-    assert seo.final_log()["x9"]["message"] == "어디에서 막혀 있나요?"
+    assert seo.final_log()["x9"]["message"].startswith("어디에서 막혀 있나요?\n\n근거 확인 실패")  # no record_decision: told, not only logged
 
 
 def test_saying_it_is_not_done_yet_does_not_count_as_done(seo):

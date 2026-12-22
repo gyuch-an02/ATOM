@@ -1,0 +1,191 @@
+{
+  "primary": [
+    {
+      "id": "pcal_mon_lab",
+      "date": "2026-12-21",
+      "start": "13:00",
+      "end": "14:00",
+      "title": "랩 미팅",
+      "fixed": true,
+      "scope": "work"
+    },
+    {
+      "id": "pcal_mon_ch3",
+      "date": "2026-12-21",
+      "start": "14:00",
+      "end": "16:00",
+      "title": "학위논문 3장 이어 쓰기",
+      "task_id": "t_ch3",
+      "scope": "work"
+    },
+    {
+      "id": "pcal_tue_seminar",
+      "date": "2026-12-22",
+      "start": "15:00",
+      "end": "16:00",
+      "title": "학과 세미나",
+      "fixed": true,
+      "scope": "work"
+    },
+    {
+      "id": "pcal_mon_dinner",
+      "date": "2026-12-21",
+      "start": "18:30",
+      "end": "20:30",
+      "title": "가족 저녁",
+      "fixed": true,
+      "scope": "personal"
+    },
+    {
+      "id": "pcal_tue_dentist",
+      "date": "2026-12-22",
+      "start": "16:30",
+      "end": "17:30",
+      "title": "치과 진료",
+      "fixed": true,
+      "scope": "personal"
+    }
+  ],
+  "day-plan": [
+    {
+      "id": "dp_20261221_plan_e01_00",
+      "date": "2026-12-21",
+      "start": "08:40",
+      "end": "09:30",
+      "title": "학회 리뷰 회신 정리",
+      "task_id": "t_review",
+      "private": {
+        "agent": "proactive",
+        "plan_id": "plan_e01",
+        "block_id": "b00",
+        "cell": "반복"
+      }
+    },
+    {
+      "id": "dp_20261221_plan_e01_01",
+      "date": "2026-12-21",
+      "start": "10:00",
+      "end": "12:00",
+      "title": "학위논문 3장 초안",
+      "task_id": "t_ch3",
+      "private": {
+        "agent": "proactive",
+        "plan_id": "plan_e01",
+        "block_id": "b01",
+        "cell": "창의"
+      }
+    },
+    {
+      "id": "dp_20261221_plan_e07_00",
+      "date": "2026-12-21",
+      "start": "14:00",
+      "end": "14:30",
+      "title": "휴식",
+      "task_id": null,
+      "private": {
+        "agent": "proactive",
+        "plan_id": "plan_e07",
+        "block_id": "b00",
+        "cell": "휴식"
+      }
+    },
+    {
+      "id": "dp_20261221_plan_e07_01",
+      "date": "2026-12-21",
+      "start": "14:30",
+      "end": "16:00",
+      "title": "학회 리뷰 회신 정리",
+      "task_id": "t_review",
+      "private": {
+        "agent": "proactive",
+        "plan_id": "plan_e07",
+        "block_id": "b01",
+        "cell": "반복"
+      }
+    },
+    {
+      "id": "dp_20261221_plan_e07_02",
+      "date": "2026-12-21",
+      "start": "17:00",
+      "end": "18:00",
+      "title": "산책이나 취미",
+      "task_id": null,
+      "private": {
+        "agent": "proactive",
+        "plan_id": "plan_e07",
+        "block_id": "b02",
+        "cell": "여가"
+      }
+    },
+    {
+      "id": "dp_20261222_plan_e07_03",
+      "date": "2026-12-22",
+      "start": "10:00",
+      "end": "12:00",
+      "title": "학위논문 3장 초안",
+      "task_id": "t_ch3",
+      "private": {
+        "agent": "proactive",
+        "plan_id": "plan_e07",
+        "block_id": "b03",
+        "cell": "창의"
+      }
+    },
+    {
+      "id": "dp_20261222_plan_e11_00",
+      "date": "2026-12-22",
+      "start": "13:10",
+      "end": "13:40",
+      "title": "연말 휴가 계획서 제출",
+      "task_id": null,
+      "private": {
+        "agent": "proactive",
+        "plan_id": "plan_e11",
+        "block_id": "b00",
+        "cell": "반복"
+      }
+    },
+    {
+      "id": "dp_20261222_plan_e11_01",
+      "date": "2026-12-22",
+      "start": "14:00",
+      "end": "15:00",
+      "title": "학위논문 3장 초안",
+      "task_id": null,
+      "private": {
+        "agent": "proactive",
+        "plan_id": "plan_e11",
+        "block_id": "b01",
+        "cell": "창의"
+      }
+    },
+    {
+      "id": "dp_20261222_plan_e11_02",
+      "date": "2026-12-22",
+      "start": "16:00",
+      "end": "16:30",
+      "title": "학회 리뷰 회신 정리",
+      "task_id": null,
+      "private": {
+        "agent": "proactive",
+        "plan_id": "plan_e11",
+        "block_id": "b02",
+        "cell": "반복"
+      }
+    },
+    {
+      "id": "dp_20261222_plan_e11_03",
+      "date": "2026-12-22",
+      "start": "17:30",
+      "end": "18:30",
+      "title": "산책이나 취미",
+      "task_id": null,
+      "private": {
+        "agent": "proactive",
+        "plan_id": "plan_e11",
+        "block_id": "b03",
+        "cell": "여가"
+      }
+    }
+  ]
+}
