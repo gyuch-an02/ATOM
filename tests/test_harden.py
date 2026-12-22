@@ -3,10 +3,12 @@ deadlines in protected time), personal events in live mode, an audit that tells,
 
 import json
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
 from proactive_agent.live import Collector
 from proactive_agent.middleware import DecisionAuditMiddleware, EventGateMiddleware, run_gates
+from proactive_agent.world import parse_ts
 from slack_app import commands
 from tests.test_live import make, pevent
 from tests.test_port import at, ev, seo, tool  # noqa: F401 (seo is a fixture)
@@ -101,3 +103,24 @@ def test_day_end_names_mail_that_was_batched_without_a_word(seo):
     seo.log({"event_id": "e10", "event_type": "message.received", "ts": "2026-12-22T09:10", "decision": "silent",
              "calls": [{"name": "add_to_batch_slot", "args": '{"task_id": "t_review", "date": "2026-12-22"}'}]})
     assert seo.task("t_review")["title"] in commands.day_question(seo)["text"]
+
+
+@pytest.mark.parametrize("ts,due,passes", [
+    ("2026-12-21T13:20", "2026-12-21T13:50", True),   # lab meeting until 14:00
+    ("2026-12-21T13:20", "2026-12-21T14:00", False),  # still in time when the meeting ends
+    ("2026-12-21T13:20", "2026-12-21T13:00", False),  # already late: waiting costs nothing
+    ("2026-12-21T19:30", "2026-12-21T21:00", True),   # personal dinner, next work start is tomorrow
+    ("2026-12-21T23:30", "2026-12-22T06:00", False),  # sleep is never broken
+])
+def test_a_mail_whose_deadline_falls_inside_the_hold_gets_through(seo, ts, due, passes):
+    seo.now = parse_ts(ts)
+    seo.inbox = [dict(m, due=due) if m["id"] == "mail_0118" else m for m in seo.inbox]
+    g = run_gates(seo, ev("u1", ts, "message.received", message_id="mail_0118"))
+    assert (g is None) if passes else (g["decision"] == "hold")
+
+
+def test_a_deadline_moved_into_the_meeting_gets_through_but_a_stall_does_not(seo):
+    seo.now = parse_ts("2026-12-21T13:20")
+    assert run_gates(seo, ev("u2", "2026-12-21T13:20", "deadline.changed", task_id="t_ch3", new_due="2026-12-21T13:50")) is None
+    seo.task("t_ch3")["due"] = "2026-12-21T13:50"
+    assert run_gates(seo, ev("u3", "2026-12-21T13:20", "activity.stall", task_id="t_ch3"))["decision"] == "hold"

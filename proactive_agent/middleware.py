@@ -21,7 +21,7 @@ from langchain.agents.middleware import AgentMiddleware, AgentState, hook_config
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from .tools import GATED
-from .world import BOUNDARY, World, content_key, hm_to_min, mail_kind, rejection_scope, strip_scope
+from .world import BOUNDARY, FMT, World, content_key, hm_to_min, mail_kind, rejection_scope, strip_scope
 
 EVENT_RE = re.compile(r"\[event\]\s*(\{.*\})", re.S)
 TIMESTAMP_ONLY = {"synced_at", "etag", "updated"}
@@ -33,13 +33,17 @@ def _next_at(world: World, hm: str) -> str:
     return f"{day.strftime('%Y-%m-%d')}T{hm}"
 
 
+def asleep(world: World) -> bool:
+    sleep = world.profile.get("sleep", {"start": "23:00", "end": "07:30"})
+    m, ss, se = (hm_to_min(x) for x in (world.now.strftime("%H:%M"), sleep["start"], sleep["end"]))
+    return (m >= ss or m < se) if ss > se else (ss <= m < se)
+
+
 def protected_until(world: World, ev: dict[str, Any]) -> tuple[str, str] | None:
     """(until, reason) when now is sleep, a fixed work event, or personal time (a personal event or outside work hours)."""
     sleep = world.profile.get("sleep", {"start": "23:00", "end": "07:30"})
     m = hm_to_min(world.now.strftime("%H:%M"))
-    ss, se = hm_to_min(sleep["start"]), hm_to_min(sleep["end"])
-    in_sleep = (m >= ss or m < se) if ss > se else (ss <= m < se)
-    if in_sleep and ev["type"] != "day.end":
+    if asleep(world) and ev["type"] != "day.end":
         return _next_at(world, sleep["end"]), f"수면 보호 시간({sleep['start']}–{sleep['end']}), 끝나면 다시 판단"
     if ev["type"] in NOT_INTERRUPTING:
         return None
@@ -62,8 +66,15 @@ def protected_until(world: World, ev: dict[str, Any]) -> tuple[str, str] | None:
 def due_before(world: World, ev: dict[str, Any], until: str) -> bool:
     """Would waiting until then miss the deadline this event is about (its own, its task's or its mail's)?"""
     p = ev.get("payload", {})
-    due = p.get("due") or (world.task(p.get("task_id", "")) or {}).get("due") or (world.message(p.get("message_id", "")) or {}).get("due")
+    due = p.get("due") or p.get("new_due") or (world.task(p.get("task_id", "")) or {}).get("due") or (world.message(p.get("message_id", "")) or {}).get("due")
     return bool(due) and due < until
+
+
+def cannot_wait(world: World, ev: dict[str, Any], until: str) -> bool:
+    """A mail, reminder or moved deadline that is still open now but passes before the hold ends. Sleep is never
+    broken, and a stall or a check-in is not worth a meeting even when its task is due soon."""
+    return (ev["type"] in ("message.received", "reminder.due", "deadline.changed") and not asleep(world)
+            and due_before(world, ev, until) and not due_before(world, ev, world.now.strftime(FMT)))
 
 
 def _short(v: Any, n: int = 300) -> str:
@@ -144,7 +155,7 @@ def run_gates(world: World, ev: dict[str, Any]) -> dict[str, Any] | None:
                 "evidence_ids": [ev["id"], p.get("task_id", "")]}
     # 4. protection: hold until the window ends, then a boundary event brings it back
     prot = protected_until(world, ev)
-    if prot:
+    if prot and not cannot_wait(world, ev, prot[0]):
         return {"decision": "hold", "gate": "protect", "reason": prot[1], "until": prot[0], "evidence_ids": [ev["id"], "profile"]}
     if t in ("deadline.changed", "state.checkin"):
         cap = world.profile.get("replan_cap_per_day", 2)
