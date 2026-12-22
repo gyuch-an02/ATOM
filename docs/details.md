@@ -263,6 +263,8 @@ tests/
 
 온보딩 문항과 개입 방식을 정할 때 참고한 연구입니다. 문항별 대응은 [README](../README.md#성향-파악과-문헌-근거)에 있습니다.
 
+- Åkerstedt, Gillberg (1990). Subjective and Objective Sleepiness in the Active Individual. International Journal of Neuroscience 52(1-2), 29-37. doi:10.3109/00207459008994241
+- Buehler, Griffin, Ross (1994). Exploring the "planning fallacy": Why people underestimate their task completion times. Journal of Personality and Social Psychology 67(3), 366-381. doi:10.1037/0022-3514.67.3.366
 - Chen, Gully, Eden (2001). Validation of a New General Self-Efficacy Scale. Organizational Research Methods 4(1), 62-83. doi:10.1177/109442810141004
 - Cohen, Kamarck, Mermelstein (1983). A Global Measure of Perceived Stress. Journal of Health and Social Behavior 24(4), 385-396. doi:10.2307/2136404
 - Gollwitzer, Sheeran (2006). Implementation Intentions and Goal Achievement: A Meta-analysis of Effects and Processes. Advances in Experimental Social Psychology 38, 69-119. doi:10.1016/S0065-2601(06)38002-1
