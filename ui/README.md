@@ -42,4 +42,4 @@ pnpm dev
 | 09_mail_remembered | 화요일 새 메일: 거절 이력 때문에 회신 초안 없이 묶음 칸만 |
 | 10–11 share | 화요일 17:00 보고서 마무리 정체 → 공유 제안 승인 |
 
-현재 캡처는 테스트 대역 모델(`PROACTIVE_MODEL=scripted`)로 만든 것입니다. 실제 모델로 다시 찍으면 문장은 모델이 쓴 것으로 바뀝니다.
+현재 캡처는 시연용 데모(`PROACTIVE_MODEL=scripted`)입니다. 실제 모델의 결과가 아닙니다.
