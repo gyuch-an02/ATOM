@@ -29,7 +29,7 @@ from proactive_agent.middleware import drop_handled
 from proactive_agent.world import World, parse_ts, reject_message
 from replay.run import event_message
 
-HISTORY_LIMIT = 10      # KAIROS COMPACT_HISTORY_LIMIT, as in the old ATOM
+HISTORY_LIMIT = 10      # as in the old ATOM
 HISTORY_BYTES = 4000
 
 

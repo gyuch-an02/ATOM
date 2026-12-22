@@ -1,4 +1,4 @@
-"""The KAIROS mechanisms ported into the agent: hold and re-delivery at boundaries, already-handled
+"""Proactive guards: hold and re-delivery at boundaries, already-handled
 checks (sent box, DM), resend and personal-mail filters, the daily cap, back-off after a rejection,
 personal and work schedule separation, and delivery confirmation on the Slack surface."""
 

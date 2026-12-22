@@ -48,7 +48,7 @@ QUICK = {
     "nudge off": r"자동알림(?:을)?꺼줘",
 }
 DECISION_KO = {"act": "행동", "silent": "침묵", "hold": "보류", "ask": "질문"}
-DUE_OFFSETS = (7, 3, 1, 0)  # KAIROS reminders, D-7/3/1/0
+DUE_OFFSETS = (7, 3, 1, 0)  # D-7/3/1/0
 # Old checkin.py options; DAY_OBS is (focus, fatigue) on its 1-5 scale.
 DAY = [("good", "잘 풀렸어요"), ("ok", "무난했어요"), ("scattered", "집중이 잘 안 됐어요"), ("drained", "많이 지쳤어요")]
 DAY_OBS = {"good": (4, 2), "ok": (3, 3), "scattered": (2, 3), "drained": (2, 5)}
